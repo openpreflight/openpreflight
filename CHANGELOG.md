@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Security
+
+- **Built with Go 1.27.5**, which fixes six standard library
+  vulnerabilities that `govulncheck` reports as reachable from the server:
+  GO-2026-7037, 7038, 7039, 7049, 7051 and 7052.
+
+### Upgrade
+
+No configuration change is needed.
+
 ## [2.5.0] - 2026-11-12
 
 ### Added
