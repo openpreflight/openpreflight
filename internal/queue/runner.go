@@ -359,7 +359,7 @@ func (r *Runner) runJob(parent context.Context, job store.Job, settings store.Se
 	}
 
 	var token string
-	var filterNote string
+	var checkNote string
 	if strings.TrimSpace(binding.Paths) != "" {
 		var err error
 		token, err = client.InstallationToken(ctx, job.InstallationID)
@@ -390,7 +390,7 @@ func (r *Runner) runJob(parent context.Context, job store.Job, settings store.Se
 			if ferr != nil {
 				why = "the changed-file lookup failed"
 			}
-			filterNote = fmt.Sprintf(
+			checkNote = fmt.Sprintf(
 				"Path filter could not be evaluated (%s); the pipeline was executed.", why)
 			w.Printf("path filter: fail-open (%s); running the job\n", why)
 			w.Printf("  filter: %s\n\n", binding.Paths)
@@ -404,7 +404,7 @@ func (r *Runner) runJob(parent context.Context, job store.Job, settings store.Se
 			// this run?" is as common a question as "why did it not?".
 			w.Printf("%s\n", diag)
 			if !allowed {
-				filterNote = diag
+				checkNote = diag
 				if err := r.store.FinishJobWithSkipReason(
 					job.ID, store.JobSkipped, "skipped", "[]", "", store.SkipReasonPathFilter); err != nil {
 					r.log.Error("finish path-filter skip", "job", job.ID, "error", err)
@@ -521,6 +521,9 @@ func (r *Runner) runJob(parent context.Context, job store.Job, settings store.Se
 	for _, warning := range plan.Warnings {
 		w.Printf("warning: %s\n", warning)
 	}
+	if plan.FileWarning != "" {
+		checkNote = strings.TrimSpace(checkNote + "\n\n**Warning:** " + plan.FileWarning)
+	}
 	// plan.Runtime already includes the fork fallback to settings.default_runtime,
 	// applied inside Resolve so that it carries an origin like every other value.
 	image := strings.TrimSpace(plan.Runtime)
@@ -626,9 +629,9 @@ func (r *Runner) runJob(parent context.Context, job store.Job, settings store.Se
 	switch {
 	case ctx.Err() != nil || anyTimedOut(results):
 		r.finishCancelled(job, results, firstNonNilErr(ctx.Err(), errors.New("timed out")))
-		complete(conclusionForResults(ctx, results), results, filterNote)
+		complete(conclusionForResults(ctx, results), results, checkNote)
 	case failed:
-		note := filterNote
+		note := checkNote
 		if workspaceErr != nil {
 			note = workspaceErr.Error()
 		}
@@ -636,7 +639,7 @@ func (r *Runner) runJob(parent context.Context, job store.Job, settings store.Se
 		complete("failure", results, note)
 	default:
 		r.store.FinishJob(job.ID, store.JobSuccess, "success", string(stepsJSON), "")
-		complete("success", results, filterNote)
+		complete("success", results, checkNote)
 	}
 	return nil
 }

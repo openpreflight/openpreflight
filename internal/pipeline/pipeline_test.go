@@ -414,3 +414,22 @@ func TestForkCannotRaiseTheTimeout(t *testing.T) {
 		}
 	}
 }
+
+// `tests:` for `test:` is valid YAML, so without a warning the file is ignored
+// and the check goes green on guessed commands.
+func TestUnknownKeysWarn(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "go.mod", "module x\n")
+	writeFile(t, dir, ".ci.yml", "tests: ./run.sh\nx-notes: mine\nenv:\n  A: b\n")
+	plan, err := Resolve(dir, Inputs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(plan.FileWarning, "ignores: env, tests.") || len(plan.Warnings) != 1 {
+		t.Fatalf("file warning %q, warnings %q", plan.FileWarning, plan.Warnings)
+	}
+	writeFile(t, dir, ".ci.yml", "runtime: a\ninstall: b\ntest: c\nbuild: d\ntimeout: 1m\n")
+	if plan, err = Resolve(dir, Inputs{}); err != nil || len(plan.Warnings) != 0 {
+		t.Fatalf("every known key: err %v, warnings %q", err, plan.Warnings)
+	}
+}

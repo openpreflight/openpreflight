@@ -1038,3 +1038,20 @@ func TestRunnerCompletesTheCheckRunAfterAnOutage(t *testing.T) {
 	waitFor(t, "the completion", func() bool { return len(h.github.CompletedCheckRuns()) > 0 })
 	h.wantCompleted(t, "success")
 }
+
+// A reader on GitHub cannot see the log, so the Check Run says it too.
+func TestRunnerReportsUnknownKeysOnTheCheckRun(t *testing.T) {
+	h := newHarness(t)
+	sha := testsupport.NewRepo(t, h.repos, "acme/api", map[string]string{
+		".ci.yml": "test: echo ok\nbuilds: echo never\n",
+	})
+	b := h.binding(t, store.BindingInput{Repo: "acme/api", Enabled: true})
+	h.runOne(t, store.JobInput{
+		BindingID: b.ID, GitHubAppID: h.app.ID, Repo: "acme/api", SHA: sha, InstallationID: 101,
+	})
+	h.wantCompleted(t, "success")
+	out, _ := h.github.CompletedCheckRuns()[0].Body["output"].(map[string]any)
+	if summary, _ := out["summary"].(string); !strings.Contains(summary, "ignores: builds.") {
+		t.Fatalf("summary: %q", summary)
+	}
+}
