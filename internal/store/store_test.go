@@ -935,3 +935,34 @@ func TestCountJobsIgnoresLimitAndOffset(t *testing.T) {
 		t.Fatalf("CountJobs all = %d, want 4", n)
 	}
 }
+
+// A database from before the fix has re-runs of fork jobs on record as trusted.
+func TestMigrationRestoresForkOnOldReruns(t *testing.T) {
+	st := newTestStore(t)
+	add := func(sha, event string, fork bool, pull int) string {
+		t.Helper()
+		j, err := st.EnqueueJob(JobInput{GitHubAppID: 1, Repo: "acme/api", SHA: sha, Event: event, IsFork: fork, PullNumber: pull})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j.ID
+	}
+	add("aaa", "check_suite.requested", true, 7)
+	forkRerun := add("aaa", "manual.rerun", false, 0)
+	add("bbb", "check_suite.requested", false, 0)
+	ownRerun := add("bbb", "manual.rerun", false, 0)
+
+	for _, m := range migrations {
+		if m.name == "0011_rerun_keeps_fork" {
+			if _, err := st.DB().Exec(m.stmt); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if j, _ := st.Job(forkRerun); !j.IsFork || j.PullNumber != 7 {
+		t.Errorf("fork re-run: is_fork %v pull %d", j.IsFork, j.PullNumber)
+	}
+	if j, _ := st.Job(ownRerun); j.IsFork {
+		t.Error("a re-run of the repository's own commit became a fork")
+	}
+}

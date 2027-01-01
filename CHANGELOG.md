@@ -16,6 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   skipped because forks are off, ran its code as a process on the server and
   not in Docker. A re-run now goes through the same fork settings as the
   webhook. The runner also refuses a fork job that has no image to run in.
+  Re-runs recorded before this release are marked as forks again.
 
 ### Fixed
 
@@ -28,7 +29,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Upgrade
 
-No configuration change is needed.
+Migration `0011_rerun_keeps_fork` runs on first boot and marks earlier re-runs
+of fork pull requests as forks again. No configuration change is needed.
 
 ## [2.5.0] - 2026-11-12
 

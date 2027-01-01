@@ -203,6 +203,18 @@ ALTER TABLE jobs ADD COLUMN base_sha TEXT NOT NULL DEFAULT '';
 	{"0010_github_app_owner_org", `
 ALTER TABLE github_apps ADD COLUMN owner_org TEXT NOT NULL DEFAULT '';
 `},
+
+	// 0011: Re-run used to drop is_fork, so a re-run of a fork job is on record
+	// as trusted, and re-running that row would run the fork's code on the host.
+	// A re-run of a commit that some job knows is from a fork is one too.
+	{"0011_rerun_keeps_fork", `
+UPDATE jobs SET is_fork = 1, pull_number = (
+	SELECT MAX(o.pull_number) FROM jobs o WHERE o.github_app_id = jobs.github_app_id
+		AND o.repo = jobs.repo AND o.sha = jobs.sha AND o.is_fork = 1)
+WHERE event = 'manual.rerun' AND is_fork = 0 AND EXISTS (
+	SELECT 1 FROM jobs o WHERE o.github_app_id = jobs.github_app_id
+		AND o.repo = jobs.repo AND o.sha = jobs.sha AND o.is_fork = 1);
+`},
 }
 
 func (s *Store) migrate() error {
