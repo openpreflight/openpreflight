@@ -5,10 +5,8 @@ import (
 	"github.com/openpreflight/openpreflight/internal/store"
 	"github.com/openpreflight/openpreflight/internal/web"
 	"github.com/openpreflight/openpreflight/internal/web/components/button"
-	"github.com/openpreflight/openpreflight/internal/web/components/card"
 	"github.com/openpreflight/openpreflight/internal/web/components/empty"
 	"github.com/openpreflight/openpreflight/internal/web/components/icon"
-	"github.com/openpreflight/openpreflight/internal/web/components/skeleton"
 	"github.com/openpreflight/openpreflight/internal/web/layouts"
 )
 
@@ -30,245 +28,301 @@ templ Run(p web.Page) {
 	}
 }
 
+// runBody: what happened and to which commit, then the log with its steps, and
+// next to it the facts about the run. The parts that change while the job runs
+// are data-live-part; the log is not one of them, it has its own stream.
 templ runBody(p web.Page, job store.Job, steps []executor.Result, logBody string, shared bool, commitURL string) {
 	{{ origins := originsOf(job) }}
-	@layouts.PageHead(job.Repo, "") {
-		if p.User != nil {
-			<form method="post" action={ templ.SafeURL("/api/v1/jobs/" + job.ID + "/rerun") } class="m-0">
-				@layouts.CSRF(p.CSRFToken)
-				@button.Button(button.Props{Type: button.TypeSubmit, Size: button.SizeSm}) {
-					Re-run
-				}
-			</form>
-			if job.InFlight() {
-				@layouts.Confirm(layouts.ConfirmProps{
-					ID:             "cancel-run-" + job.ID,
-					Token:          p.CSRFToken,
-					Action:         "/api/v1/jobs/" + job.ID + "/cancel",
-					Trigger:        "Cancel",
-					TriggerVariant: button.VariantDestructive,
-					Title:          "Cancel this run?",
-					Description:    "The runner stops where it is and the Check Run is reported as cancelled. Re-running starts the whole pipeline again.",
-					Confirm:        "Cancel the run",
-					Dismiss:        "Keep running",
-				})
-			}
-		}
-	}
-	<div class="-mt-4 mb-6 flex flex-wrap items-center gap-x-2.5 gap-y-2 text-sm">
-		@StatusBadge(job)
-		<span class="font-medium">{ jobRefLabel(job) }</span>
-		if commitURL != "" {
-			<a class="text-muted-foreground inline-flex items-center gap-1 font-mono text-xs hover:text-foreground hover:underline" href={ templ.SafeURL(commitURL) } target="_blank" rel="noopener" title="Open the commit on GitHub">
-				{ web.ShortSHA(job.SHA) }
-				@icon.ExternalLink(icon.Props{Class: "size-3"})
-			</a>
-		} else {
-			<span class="text-muted-foreground font-mono text-xs">{ web.ShortSHA(job.SHA) }</span>
-		}
-		<span class="text-muted-foreground" aria-hidden="true">·</span>
-		<span class="text-muted-foreground text-xs">{ eventLabel(job) }</span>
-		if job.StartedAt != nil {
-			<span class="text-muted-foreground" aria-hidden="true">·</span>
-			<span class="text-muted-foreground text-xs tabular-nums">{ web.HumanDuration(job.Duration()) }</span>
-		}
-		<span class="text-muted-foreground" aria-hidden="true">·</span>
-		<span class="text-muted-foreground text-xs">{ web.Ago(job.CreatedAt) }</span>
-		if job.ShareableLogs {
-			@layouts.Status("public logs", layouts.ToneWarning)
-		}
-		if job.IsFork {
-			@layouts.Status("fork", layouts.ToneNeutral)
-		}
-	</div>
-	if job.Error != "" || job.SkipReason != "" {
-		<div class="mb-6">
-			if job.Error != "" && job.InFlight() {
-				@layouts.Notice(layouts.ToneWarning, "Interrupted", job.Error)
-			} else if job.Error != "" {
-				@layouts.Notice(layouts.ToneDanger, "The run stopped with an error", job.Error)
-			} else {
-				@layouts.Notice(layouts.ToneInfo, "Skipped", skipReasonLabel(job.SkipReason))
+	<div data-live-part="run-head" data-job-status={ job.Status }>
+		<div class="mb-5 flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
+			<div class="flex min-w-0 flex-1 basis-80 items-start gap-3.5">
+				@layouts.Glyph(jobTone(job), "mt-0.5 size-7 "+toneText(job))
+				<div class="min-w-0">
+					<h1 class="text-2xl font-semibold tracking-tight text-balance break-words">
+						<span class="sr-only">{ web.JobStatusLabel(job) }: </span>
+						if job.BindingID != 0 && p.User != nil {
+							<a class="hover:underline" href={ templ.SafeURL("/repos/" + itoa64(job.BindingID)) }>{ job.Repo }</a>
+						} else {
+							{ job.Repo }
+						}
+					</h1>
+					<p class="text-muted-foreground mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
+						<span class={ "font-medium", toneText(job) }>{ runVerb(job) }</span>
+						@refChip(job)
+						if commitURL != "" {
+							<a class="inline-flex items-center gap-1 font-mono text-xs hover:text-foreground hover:underline" href={ templ.SafeURL(commitURL) } target="_blank" rel="noopener" title="Open the commit on GitHub">
+								{ web.ShortSHA(job.SHA) }
+								@icon.ExternalLink(icon.Props{Class: "size-3"})
+							</a>
+						} else {
+							<span class="font-mono text-xs">{ web.ShortSHA(job.SHA) }</span>
+						}
+						<span class="text-xs">{ eventLabel(job) }</span>
+						<span class="text-xs">{ web.Ago(job.CreatedAt) }</span>
+						if job.ShareableLogs {
+							@layouts.Status("public logs", layouts.ToneWarning)
+						}
+						if job.IsFork {
+							@layouts.Status("fork", layouts.ToneNeutral)
+						}
+					</p>
+				</div>
+			</div>
+			if p.User != nil {
+				<div class="flex shrink-0 items-center gap-2">
+					if job.InFlight() {
+						@layouts.Confirm(layouts.ConfirmProps{
+							ID:             "cancel-run-" + job.ID,
+							Token:          p.CSRFToken,
+							Action:         "/api/v1/jobs/" + job.ID + "/cancel",
+							Trigger:        "Cancel",
+							TriggerVariant: button.VariantOutline,
+							Title:          "Cancel this run?",
+							Description:    "The runner stops where it is and the Check Run is reported as cancelled. Re-running starts the whole pipeline again.",
+							Confirm:        "Cancel the run",
+							Dismiss:        "Keep running",
+						})
+					}
+					<form method="post" action={ templ.SafeURL("/api/v1/jobs/" + job.ID + "/rerun") } class="m-0">
+						@layouts.CSRF(p.CSRFToken)
+						@button.Button(button.Props{Type: button.TypeSubmit, Size: button.SizeSm, Variant: rerunVariant(job)}) {
+							@icon.RotateCcw(icon.Props{Class: "size-3.5"})
+							Re-run
+						}
+					</form>
+				</div>
 			}
 		</div>
-	}
-	if len(steps) > 0 {
-		@layouts.ListCard() {
-			@layouts.ListHead("Steps", len(steps), "")
-			@layouts.List() {
-				for _, s := range steps {
-					<li class="grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-start gap-x-3 px-4 py-2.5">
-						<span class={ stepMarkClass(s) } aria-hidden="true">{ s.Mark() }</span>
-						<div class="min-w-0">
-							<p class="text-sm font-medium">
-								{ s.Name }
-								<span class="sr-only">{ stepResultWord(s) }</span>
-							</p>
-							if s.Command != "" {
-								<code class="text-muted-foreground mt-0.5 block truncate font-mono text-xs" title={ s.Command }>{ s.Command }</code>
-							}
-							if s.Err != "" {
-								<p class="text-destructive mt-0.5 text-xs [overflow-wrap:anywhere]">{ s.Err }</p>
-							}
-						</div>
-						<span class="text-muted-foreground pt-0.5 text-xs tabular-nums">
-							if s.Skipped {
-								skipped
-							} else {
-								{ web.HumanDuration(s.Duration) }
-							}
-						</span>
-					</li>
+		if job.Error != "" || job.SkipReason != "" || failedStep(steps) != "" {
+			<div class="mb-5">
+				if job.Error != "" && job.InFlight() {
+					@layouts.Notice(layouts.ToneWarning, "Interrupted", job.Error)
+				} else if job.Error != "" {
+					@layouts.Notice(layouts.ToneDanger, "The run stopped with an error", job.Error)
+				} else if job.SkipReason != "" {
+					@layouts.Notice(layouts.ToneInfo, "Skipped", skipReasonLabel(job.SkipReason))
+				} else {
+					@layouts.Notice(layouts.ToneDanger, failedStep(steps), "") {
+						<button type="button" data-log="error" class="text-muted-foreground hover:text-foreground cursor-pointer underline underline-offset-4">Show the error in the log</button>
+					}
+				}
+			</div>
+		}
+	</div>
+	<div class="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_19rem]">
+		<div class="min-w-0">
+			@runLog(job, logBody)
+		</div>
+		<div class="min-w-0 xl:sticky xl:top-[4.75rem]" data-live-part="run-side">
+			if len(steps) > 0 {
+				@runSteps(steps)
+			}
+			@layouts.ListCard() {
+				@layouts.ListHead("Details", -1, "")
+				@detailList() {
+					@detailRow("Duration") {
+						@elapsed(job)
+					}
+					@detailRow("Executor") {
+						if job.Runtime != "" {
+							<span class="font-mono">docker: { job.Runtime }</span>
+						} else if job.Status == store.JobSkipped || job.Status == store.JobQueued {
+							<span class="text-muted-foreground">{ "-" }</span>
+						} else {
+							worker process
+						}
+					}
+					@detailRow("Plan from") {
+						<span class="font-mono">{ orDefault(job.PlanSource, "-") }</span>
+					}
+					@detailRow("Check name") {
+						{ orDefault(job.CheckName, "inherited") }
+					}
+					@detailRow("Check run") {
+						if job.CheckRunID != 0 {
+							<span class="font-mono">{ itoa64(job.CheckRunID) }</span>
+						} else {
+							<span class="text-muted-foreground">not created</span>
+						}
+					}
+					@detailRow("Job") {
+						<span class="font-mono break-all">{ job.ID }</span>
+					}
+					@detailRow("Delivery") {
+						<span class="font-mono break-all">{ orDefault(job.DeliveryID, "-") }</span>
+					}
+					@detailRow("Log size") {
+						<span class="tabular-nums">{ humanBytes(job.LogBytes) }</span>
+					}
 				}
 			}
-		}
-	}
-	if job.InFlight() || logBody != "" {
-		@card.Card(card.Props{Class: "check-run mb-8 gap-0 overflow-hidden rounded-xl border-[#2a2f2a] bg-[#121412] py-0 text-[#e8ebe6]"}) {
-			<div class="flex h-11 items-center justify-between gap-3 border-b border-white/10 px-4">
-				<span class="font-mono text-xs tracking-wide text-white/55">Log</span>
-				if job.InFlight() {
-					<span id="job-log-state" class="font-mono text-xs text-white/45" role="status" aria-live="polite">connecting…</span>
+			if len(origins) > 0 {
+				@layouts.ListCard() {
+					@layouts.ListHead("Where every value came from", -1, "As resolved for this commit, not as it would be today.")
+					<dl class="divide-y">
+						for _, o := range origins {
+							<div class="px-4 py-2.5 text-xs">
+								<dt class="flex items-baseline justify-between gap-3">
+									<span class="font-medium">{ o.Field }</span>
+									<span class="text-muted-foreground text-right">{ o.Source }</span>
+								</dt>
+								<dd class="text-muted-foreground mt-1 truncate font-mono" title={ o.Value }>{ o.Value }</dd>
+							</div>
+						}
+					</dl>
 				}
-			</div>
-			<div class="px-4 py-3">
-				<pre id="job-log" data-job-id={ job.ID } class="max-h-[32rem] overflow-auto font-mono text-xs leading-relaxed whitespace-pre-wrap">{ logBody }</pre>
-				if job.InFlight() && logBody == "" {
-					<div id="job-log-waiting" class="space-y-2 py-2">
-						@skeleton.Skeleton(skeleton.Props{Class: "h-3 w-2/5 bg-white/10"})
-						@skeleton.Skeleton(skeleton.Props{Class: "h-3 w-4/5 bg-white/10"})
-						@skeleton.Skeleton(skeleton.Props{Class: "h-3 w-3/5 bg-white/10"})
+			}
+			if shared {
+				<p class="text-muted-foreground text-xs text-pretty">You are viewing this with a shareable link. Anyone holding the URL can read this build output.</p>
+			}
+		</div>
+	</div>
+}
+
+// runSteps is the pipeline with its results, from the job row: it is right
+// also when the log was cut off at its size limit.
+templ runSteps(steps []executor.Result) {
+	@layouts.ListCard() {
+		@layouts.ListHead("Steps", len(steps), "")
+		<ol class="px-4 py-3">
+			for i, s := range steps {
+				<li class="relative flex gap-3 pb-4 last:pb-0.5">
+					if i < len(steps)-1 {
+						<span class="bg-border absolute top-5 bottom-0.5 left-[7.5px] w-px" aria-hidden="true"></span>
+					}
+					@layouts.Glyph(stepTone(s), "mt-0.5 "+stepText(s))
+					<div class="min-w-0 flex-1">
+						<p class="flex items-baseline justify-between gap-3 text-sm font-medium">
+							<span>{ s.Name }<span class="sr-only"> { stepResultWord(s) }</span></span>
+							<span class="text-muted-foreground text-xs font-normal tabular-nums">
+								if s.Skipped {
+									skipped
+								} else {
+									{ web.HumanDuration(s.Duration) }
+								}
+							</span>
+						</p>
+						if s.Command != "" {
+							<code class="text-muted-foreground mt-0.5 block truncate font-mono text-xs" title={ s.Command }>{ s.Command }</code>
+						}
+						if s.Err != "" {
+							<p class="text-destructive mt-0.5 text-xs [overflow-wrap:anywhere]">{ s.Err }</p>
+						}
 					</div>
+				</li>
+			}
+		</ol>
+	}
+}
+
+// runLog is plain text in a <pre>; the app script turns it into steps that
+// open and close. Without the script the text is still all there.
+templ runLog(job store.Job, logBody string) {
+	if job.InFlight() || logBody != "" {
+		<section class="log-panel mb-5" aria-label="Log">
+			<div class="log-bar">
+				<h2 class="text-sm font-semibold">Log</h2>
+				if job.InFlight() {
+					<span id="job-log-state" class="ml-2 text-xs text-[#8b948b]" role="status" aria-live="polite">connecting…</span>
 				}
+				<div id="log-tools" class="ml-auto flex items-center gap-0.5" hidden>
+					if job.InFlight() {
+						<button type="button" class="log-tool" data-log="follow" aria-pressed="true" title="Keep the newest line in view">
+							@icon.ArrowDownToLine()
+							<span class="hidden sm:inline">Follow</span>
+						</button>
+					}
+					<button type="button" class="log-tool" data-log="expand" title="Open or close all steps">
+						@icon.ChevronsUpDown()
+						<span class="hidden sm:inline">All steps</span>
+					</button>
+					<button type="button" class="log-tool" data-log="wrap" aria-pressed="false" title="Do not wrap long lines" aria-label="Do not wrap long lines">
+						@icon.WrapText()
+					</button>
+					<button type="button" class="log-tool" data-log="copy" title="Copy the log" aria-label="Copy the log">
+						@icon.Copy()
+					</button>
+					<button type="button" class="log-tool" data-log="download" title="Download the log" aria-label="Download the log">
+						@icon.Download()
+					</button>
+				</div>
 			</div>
-		}
-		if job.InFlight() {
-			@runLogStream()
-		}
+			<pre id="job-log" data-job-id={ job.ID } data-status={ job.Status } data-file={ logFileName(job) } data-live?={ job.InFlight() } class="overflow-auto px-4 py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap">{ logBody }</pre>
+			if job.InFlight() {
+				<div id="job-log-waiting" class="flex items-center gap-2.5 px-4 py-4 text-xs text-[#8b948b]">
+					@layouts.Glyph(jobTone(job), "text-[#84b4ea]")
+					if job.Status == store.JobQueued {
+						Waiting for a free slot. The log starts here when the job does.
+					} else {
+						Waiting for the first line.
+					}
+				</div>
+			}
+			<script>op.mountLog()</script>
+		</section>
 	} else {
-		@empty.Empty(empty.Props{Class: "mb-8"}) {
+		@empty.Empty(empty.Props{Class: emptyPageClass}) {
 			@empty.Header() {
 				@empty.Media(empty.MediaProps{Variant: empty.MediaVariantIcon}) {
 					@icon.ScrollText()
 				}
 				@empty.Title() {
-					No log yet
+					No log
 				}
 				@empty.Description() {
-					The log appears when the runner starts, or after the job finishes writing it.
+					This run wrote no log, or the log is past its retention and was deleted.
 				}
 			}
 		}
-	}
-	@layouts.ListCard() {
-		@layouts.ListHead("Details", -1, "")
-		<div class="p-4">
-			@detailList() {
-				@detailRow("Job") {
-					<span class="font-mono">{ job.ID }</span>
-				}
-				@detailRow("Check run") {
-					if job.CheckRunID != 0 {
-						<span class="font-mono">{ itoa64(job.CheckRunID) }</span>
-					} else {
-						<span class="text-muted-foreground">not created</span>
-					}
-				}
-				@detailRow("Delivery") {
-					if job.DeliveryID != "" {
-						<span class="font-mono">{ job.DeliveryID }</span>
-					} else {
-						<span class="text-muted-foreground">{ "-" }</span>
-					}
-				}
-				@detailRow("Executor") {
-					if job.Runtime != "" {
-						<span class="font-mono">docker: { job.Runtime }</span>
-					} else if job.Status == store.JobSkipped {
-						<span class="text-muted-foreground">{ "-" }</span>
-					} else {
-						worker process
-					}
-				}
-				@detailRow("Plan from") {
-					if job.PlanSource != "" {
-						<span class="font-mono">{ job.PlanSource }</span>
-					} else {
-						<span class="text-muted-foreground">{ "-" }</span>
-					}
-				}
-				@detailRow("Check name") {
-					if job.CheckName != "" {
-						{ job.CheckName }
-					} else {
-						<span class="text-muted-foreground">inherited</span>
-					}
-				}
-				@detailRow("Log size") {
-					<span class="tabular-nums">{ humanBytes(job.LogBytes) }</span>
-				}
-			}
-		</div>
-	}
-	if len(origins) > 0 {
-		@layouts.ListCard() {
-			@layouts.ListHead("Where every value came from", -1, "Recorded when this commit was resolved, so it says what applied to this run and not what would apply today.")
-			@originsTable(origins)
-		}
-	}
-	if shared {
-		<p class="text-muted-foreground mt-3 text-xs">You are viewing this with a shareable link. Anyone holding the URL can read this build output.</p>
 	}
 }
 
-templ runLogStream() {
-	<script>
-		(function () {
-			var pre = document.getElementById("job-log");
-			if (!pre || !window.EventSource) return;
-			var state = document.getElementById("job-log-state");
-			var waiting = document.getElementById("job-log-waiting");
-			function say(text) { if (state) state.textContent = text; }
-			function stopWaiting() {
-				if (waiting) { waiting.remove(); waiting = null; }
-			}
-			var es = new EventSource("/api/v1/jobs/" + pre.getAttribute("data-job-id") + "/logs/stream");
-			es.onopen = function () {
-				pre.textContent = "";
-				say("streaming");
-				// The meta refresh is the fallback for browsers that never got
-				// a stream. Once one is open it would throw away scroll position.
-				var m = document.querySelector('meta[http-equiv="refresh"]');
-				if (m) m.remove();
-			};
-			es.onmessage = function (ev) {
-				stopWaiting();
-				pre.appendChild(document.createTextNode(ev.data));
-				pre.scrollTop = pre.scrollHeight;
-			};
-			es.addEventListener("finished", function () {
-				es.close();
-				stopWaiting();
-				say("finished");
-			});
-			// EventSource retries on its own, but a closed stream is terminal:
-			// say so rather than leaving a log that has quietly stopped growing.
-			es.onerror = function () {
-				if (es.readyState !== EventSource.CLOSED) {
-					say("reconnecting…");
-					return;
-				}
-				stopWaiting();
-				say("disconnected");
-				if (window.tui && window.tui.toast) {
-					window.tui.toast.add({
-						type: "error",
-						title: "Log stream disconnected",
-						description: "The run is still going on the server — reload to pick the log back up.",
-						timeout: 14000,
-					});
-				}
-			};
-		})();
-	</script>
+// elapsed is a run time that keeps counting while the job runs.
+templ elapsed(j store.Job) {
+	if j.Status == store.JobInProgress && j.StartedAt != nil {
+		<span class="tabular-nums" data-elapsed={ itoa(int(j.Duration().Seconds())) }>{ web.HumanDuration(j.Duration()) }</span>
+	} else if j.StartedAt != nil {
+		<span class="tabular-nums">{ web.HumanDuration(j.Duration()) }</span>
+	} else {
+		<span class="text-muted-foreground">{ "—" }</span>
+	}
+}
+
+// refChip is the branch, tag or pull request a run is for.
+templ refChip(j store.Job) {
+	<span class="bg-muted text-foreground inline-flex max-w-full min-w-0 items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-xs" title={ jobRefLabel(j) }>
+		@icon.GitBranch(icon.Props{Class: "text-muted-foreground size-3 shrink-0"})
+		<span class="truncate">{ jobRefLabel(j) }</span>
+	</span>
+}
+
+// toneText colours a word or a glyph by the run's state.
+func toneText(j store.Job) string {
+	switch jobTone(j) {
+	case layouts.ToneSuccess:
+		return "text-success"
+	case layouts.ToneDanger:
+		return "text-destructive"
+	case layouts.ToneLive, layouts.ToneInfo:
+		return "text-info"
+	}
+	return "text-muted-foreground"
+}
+
+func stepText(s executor.Result) string {
+	switch stepTone(s) {
+	case layouts.ToneSuccess:
+		return "text-success"
+	case layouts.ToneDanger:
+		return "text-destructive"
+	}
+	return "text-muted-foreground"
+}
+
+// A finished run that failed is the one you re-run.
+func rerunVariant(j store.Job) button.Variant {
+	if failedJob(j) {
+		return button.VariantDefault
+	}
+	return button.VariantOutline
 }

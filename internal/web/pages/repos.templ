@@ -1,6 +1,8 @@
 package pages
 
 import (
+	"strconv"
+
 	"github.com/openpreflight/openpreflight/internal/web"
 	"github.com/openpreflight/openpreflight/internal/web/components/button"
 	"github.com/openpreflight/openpreflight/internal/web/components/checkbox"
@@ -54,7 +56,7 @@ templ reposList(p web.Page) {
 	{{ m := asMap(p.Data) }}
 	{{ apps := appsOf(m) }}
 	{{ rows := rowsOf(m) }}
-	@layouts.PageHead("Repos", "The repositories this worker checks. Each is bound to the GitHub App that receives its webhooks.") {
+	@layouts.PageHead("Repos", "The repositories this worker checks. Turn one off and its webhooks are ignored, also when the signature is valid.") {
 		if len(apps) > 0 {
 			@button.Button(button.Props{Href: "/repos/pick", Size: button.SizeSm}) {
 				Pick repositories
@@ -65,14 +67,18 @@ templ reposList(p web.Page) {
 		}
 	}
 	if len(rows) > 0 {
-		@layouts.ListCard() {
-			@layouts.ListHead("Bindings", len(rows), "A repo with no enabled binding is ignored, even if its webhook signature is valid.")
-			@layouts.List() {
-				for _, row := range rows {
-					@bindingRowItem(p, row)
+		<div data-live-part="repos">
+			@layouts.ListCard() {
+				@layouts.ListHead("Bindings", len(rows), "") {
+					<span class="text-muted-foreground text-xs">Last ten runs, newest on the right</span>
+				}
+				@layouts.List() {
+					for _, row := range rows {
+						@bindingRowItem(p, row)
+					}
 				}
 			}
-		}
+		</div>
 	} else if len(apps) == 0 {
 		@reposNeedApp()
 	} else {
@@ -108,37 +114,41 @@ templ reposList(p web.Page) {
 // that change state stay on the row.
 templ bindingRowItem(p web.Page, row bindingRow) {
 	{{ filter := bindingFilterLine(row) }}
-	<li class="relative grid grid-cols-1 items-center gap-x-4 gap-y-2 px-4 py-3 transition-colors hover:bg-muted/40 md:grid-cols-[minmax(0,1fr)_minmax(0,16rem)_auto]">
-		<div class="min-w-0">
-			<div class="flex min-w-0 items-center gap-2">
-				<a class="row-link truncate text-sm font-medium" href={ templ.SafeURL("/repos/" + itoa64(row.Binding.ID)) } title={ row.Binding.Repo }>{ row.Binding.Repo }</a>
-				@bindingStatus(row.Binding.Enabled)
+	<li class="relative flex items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/50">
+		@layouts.Glyph(repoTone(row.LastJob), toneText(row.LastJob))
+		<div class="min-w-0 flex-1">
+			<div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+				<a class={ "row-link min-w-0 truncate text-sm font-medium", templ.KV("text-muted-foreground", !row.Binding.Enabled) } href={ templ.SafeURL("/repos/" + itoa64(row.Binding.ID)) } title={ row.Binding.Repo }>{ row.Binding.Repo }</a>
 				if row.Binding.ShareableLogs {
 					@layouts.Status("public logs", layouts.ToneWarning)
 				}
 			</div>
 			<p class="text-muted-foreground mt-0.5 truncate text-xs" title={ filter }>{ filter }</p>
 		</div>
-		<div class="min-w-0">
-			if row.LastJob.ID != "" {
-				<div class="flex min-w-0 items-center gap-2">
-					@StatusBadge(row.LastJob)
-					<span class="text-muted-foreground truncate text-xs">{ jobRefLabel(row.LastJob) } · { web.Ago(row.LastJob.CreatedAt) }</span>
-				</div>
-			} else {
-				<span class="text-muted-foreground text-xs">no runs yet</span>
-			}
-		</div>
-		<div class="relative z-10 flex items-center gap-1 md:justify-end">
-			<form method="post" action={ templ.SafeURL("/api/v1/bindings/" + itoa64(row.Binding.ID) + "/toggle") } class="m-0">
-				@layouts.CSRF(p.CSRFToken)
-				@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
-					if row.Binding.Enabled {
-						Disable
-					} else {
-						Enable
-					}
+		<div class="hidden w-56 min-w-0 text-right md:block">
+			<p class="truncate text-xs">
+				if row.LastJob.ID != "" {
+					<span class={ toneText(row.LastJob) }>{ web.JobStatusLabel(row.LastJob) }</span>
+					<span class="text-muted-foreground">{ " · " + jobRefLabel(row.LastJob) + " · " + web.Ago(row.LastJob.CreatedAt) }</span>
+				} else {
+					<span class="text-muted-foreground">no runs yet</span>
 				}
+			</p>
+		</div>
+		<span class="hidden pl-2 sm:block">
+			@historyStrip(row.Recent)
+		</span>
+		<div class="relative z-10 flex shrink-0 items-center gap-1.5 pl-2">
+			<form method="post" action={ templ.SafeURL("/api/v1/bindings/" + itoa64(row.Binding.ID) + "/toggle") } class="m-0 flex">
+				@layouts.CSRF(p.CSRFToken)
+				<button
+					type="submit"
+					role="switch"
+					aria-checked={ strconv.FormatBool(row.Binding.Enabled) }
+					aria-label={ "Run checks for " + row.Binding.Repo }
+					title={ toggleTitle(row.Binding.Enabled) }
+					class={ "relative h-5 w-9 cursor-pointer rounded-full transition-colors before:absolute before:top-0.5 before:left-0.5 before:size-4 before:rounded-full before:bg-white before:shadow-sm before:transition-transform", templ.KV("bg-primary before:translate-x-4", row.Binding.Enabled), templ.KV("bg-input", !row.Binding.Enabled) }
+				></button>
 			</form>
 			@layouts.RowMenu("bind-menu-"+itoa64(row.Binding.ID), "More actions for "+row.Binding.Repo) {
 				<a role="menuitem" class={ layouts.MenuItemClass } href={ templ.SafeURL("/repos/" + itoa64(row.Binding.ID) + "/edit") }>
@@ -170,6 +180,13 @@ templ bindingRowItem(p web.Page, row bindingRow) {
 			}
 		</div>
 	</li>
+}
+
+func toggleTitle(on bool) string {
+	if on {
+		return "On. Click to stop checking this repo."
+	}
+	return "Off. Click to check this repo."
 }
 
 templ bindingStatus(on bool) {
@@ -434,8 +451,8 @@ templ reposEditorForm(p web.Page) {
 		}
 		// Rarely needed, so folded: every one of these inherits a sensible
 		// default. Open when editing a binding that already overrides one.
-		<details data-slot="list-card" class="group bg-muted/60 text-card-foreground mb-6 rounded-xl border p-1" open?={ bindingOverrides(edit) }>
-			<summary data-slot="list-head" class="flex cursor-pointer list-none items-center gap-2 px-3 pt-2 pb-2.5 [&::-webkit-details-marker]:hidden">
+		<details data-slot="list-card" class="group bg-card text-card-foreground mb-5 overflow-hidden rounded-xl border shadow-[0_1px_2px_rgb(26_29_25/0.04)]" open?={ bindingOverrides(edit) }>
+			<summary data-slot="list-head" class="flex cursor-pointer list-none items-center gap-2 px-4 py-3 [&::-webkit-details-marker]:hidden">
 				@icon.ChevronRight(icon.Props{Class: "text-muted-foreground size-4 transition-transform group-open:rotate-90"})
 				<div class="min-w-0">
 					<h2 class="text-sm font-semibold">

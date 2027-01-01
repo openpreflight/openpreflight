@@ -43,15 +43,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and Go keep their downloads between jobs, and `CI_CACHE_DIR` is there for the
   rest. Fork pull requests neither read nor write it. Settings → Runner limits
   its size, 2 GiB unless you change it.
+- **A log viewer on the run page.** The log is split into its steps, and a
+  failed run opens at the step that failed, with the error lines marked. Each
+  line has a link, and the whole log can be copied or downloaded.
+- **Quick search.** ⌘K, or Ctrl K, finds a page, a repository or a recent run.
+- **Run times on the repository page.** A bar for each recent run shows its
+  time and its result.
 
 ### Changed
 
+- **A new look for the admin UI.** Flat cards, one icon for each state, and
+  less repetition on the Overview, Jobs, Repos and repository pages. The state
+  filter on Jobs is now a row of tabs, and a switch turns a repository on or
+  off. The fonts (Inter and JetBrains Mono, 91 KB) come from the server itself.
+- **Pages update in place while a job runs.** Overview, Jobs, Repos and the
+  repository page did not update; the run page reloaded whole.
 - **A Docker job can have at most 4096 processes.** There was no limit before,
   so a fork bomb in one job could take the server down. This applies to
   existing servers from the first start. Normal builds stay far below it; a job
   that reaches it fails with errors such as `Resource temporarily unavailable`.
   Change it in Settings → Runner (`job_pids_limit`), where 0 turns it off. Jobs
   that run as a process on the server are not affected.
+
+### Fixed
+
+- **The Repos count on Overview does not call a repository passing** because a
+  new run has started after the failed one.
 
 ### Upgrade
 

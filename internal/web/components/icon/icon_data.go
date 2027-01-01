@@ -98,4 +98,10 @@ var internalSvgData = map[string]string{
   <rect width="8" height="8" x="13" y="13" rx="2" />`,
 	"x": `<path d="M18 6 6 18" />
   <path d="m6 6 12 12" />`,
+	"arrow-down-to-line": `<path d="M12 17V3" /><path d="m6 11 6 6 6-6" /><path d="M19 21H5" />`,
+	"chevrons-up-down":   `<path d="m7 15 5 5 5-5" /><path d="m7 9 5-5 5 5" />`,
+	"wrap-text":          `<path d="m16 16-3 3 3 3" /><path d="M3 12h14.5a1 1 0 0 1 0 7H13" /><path d="M3 19h6" /><path d="M3 5h18" />`,
+	"copy":               `<rect width="14" height="14" x="8" y="8" rx="2" ry="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />`,
+	"download":           `<path d="M12 15V3" /><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" />`,
+	"plus":               `<path d="M5 12h14" /><path d="M12 5v14" />`,
 }

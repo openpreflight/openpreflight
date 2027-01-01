@@ -18,6 +18,7 @@ import (
 	"github.com/openpreflight/openpreflight/internal/logs"
 	"github.com/openpreflight/openpreflight/internal/store"
 	"github.com/openpreflight/openpreflight/internal/web"
+	"github.com/openpreflight/openpreflight/internal/web/pages"
 )
 
 func (s *Server) pageDashboard(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -83,7 +84,7 @@ func (s *Server) pageDashboard(w http.ResponseWriter, r *http.Request, user stor
 			break
 		}
 	}
-	s.render(w, "dashboard", s.page(w, r, &user, "Overview", "home", map[string]any{
+	s.render(w, "dashboard", live(s.page(w, r, &user, "Overview", "home", map[string]any{
 		"RanAny":          ranAny,
 		"PassedAny":       passedAny,
 		"Settings":        settings,
@@ -96,7 +97,7 @@ func (s *Server) pageDashboard(w http.ResponseWriter, r *http.Request, user stor
 		"InFlight":        inflight,
 		"RepoCards":       cards,
 		"Daily":           daily,
-	}))
+	})))
 }
 
 func (s *Server) pageSettings(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -317,7 +318,7 @@ func (s *Server) pageRepos(w http.ResponseWriter, r *http.Request, user store.Us
 	if !ok {
 		return
 	}
-	s.render(w, "repos", s.page(w, r, &user, "Repos", "repos", base.data))
+	s.render(w, "repos", live(s.page(w, r, &user, "Repos", "repos", base.data)))
 }
 
 // pageRepo is one repository's page. /repos is a management list and
@@ -360,7 +361,15 @@ func (s *Server) pageRepo(w http.ResponseWriter, r *http.Request, user store.Use
 		{Label: "Repos", Href: "/repos"},
 		{Label: binding.Repo},
 	}
-	s.render(w, "repo", p)
+	s.render(w, "repo", live(p))
+}
+
+// live has a page update in place while a job is in flight.
+func live(p web.Page) web.Page {
+	if p.InFlightCount > 0 {
+		p.LiveSeconds = 5
+	}
+	return p
 }
 
 // pageRepoResolve is the dry run an operator can read: what this repository
@@ -537,7 +546,7 @@ func (s *Server) loadReposBase(w http.ResponseWriter, r *http.Request) (reposBas
 		s.fail(w, r, err)
 		return reposBase{}, false
 	}
-	latest := latestJobByRepo(recent)
+	latest, history := latestJobByRepo(recent), pages.RepoHistory(recent)
 	rows := make([]web.BindingRow, 0, len(bindings))
 	for _, b := range bindings {
 		rows = append(rows, web.BindingRow{
@@ -545,6 +554,7 @@ func (s *Server) loadReposBase(w http.ResponseWriter, r *http.Request) (reposBas
 			AppName:     cmp.Or(appNames[b.GitHubAppID], "(deleted app)"),
 			CoolifyName: instNames[b.CoolifyInstanceID],
 			LastJob:     latest[b.Repo],
+			Recent:      history[b.Repo],
 		})
 	}
 
@@ -609,7 +619,7 @@ func (s *Server) pageJobs(w http.ResponseWriter, r *http.Request, user store.Use
 		s.fail(w, r, err)
 		return
 	}
-	s.render(w, "jobs", s.page(w, r, &user, "Jobs", "jobs", map[string]any{
+	s.render(w, "jobs", live(s.page(w, r, &user, "Jobs", "jobs", map[string]any{
 		"Settings": settings,
 		"Total":    total,
 		"Jobs":     jobs,
@@ -617,7 +627,7 @@ func (s *Server) pageJobs(w http.ResponseWriter, r *http.Request, user store.Use
 		"Status":   f.Status,
 		"Limit":    f.Limit,
 		"Offset":   f.Offset,
-	}))
+	})))
 }
 
 // pageRun is the details_url target. GitHub never fetches it — the reader's

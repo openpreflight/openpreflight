@@ -37,7 +37,7 @@ templ Dashboard(p web.Page) {
 				}
 			}
 		}
-		<div class="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+		<div class="mb-5 grid gap-3 sm:grid-cols-3 sm:gap-5" data-live-part="tiles">
 			for _, t := range dashTiles(recent, daily, cards, enabled, len(bindings), len(inflight)) {
 				@statTile(t)
 			}
@@ -81,37 +81,30 @@ templ Dashboard(p web.Page) {
 				}
 			}
 		}
-		if len(inflight) > 0 {
-			@layouts.ListCard() {
-				@layouts.ListHead("Running now", len(inflight), "") {
-					@button.Button(button.Props{Href: "/jobs", Variant: button.VariantLink, Size: button.SizeSm, Class: "h-auto px-0"}) {
-						All jobs
-					}
-				}
-				@jobList(p, inflight, true)
-			}
-		}
-		// Both panels stretch to the taller one, inset and all.
-		<div class="grid gap-x-4 lg:grid-cols-3 [&>div>section]:flex [&>div>section]:h-[calc(100%-1.5rem)] [&>div>section]:flex-col [&>div>section>:last-child]:flex-1">
+		<div class="grid items-start gap-x-5 xl:grid-cols-[minmax(0,1fr)_21rem]">
 			<div class="min-w-0">
+				<div data-live-part="activity">
+					@activityPanel(daily)
+				</div>
+				<div data-live-part="jobs">
+					@layouts.ListCard() {
+						@layouts.ListHead("Latest jobs", -1, "") {
+							@button.Button(button.Props{Href: "/jobs", Variant: button.VariantLink, Size: button.SizeSm, Class: "h-auto px-0"}) {
+								All jobs
+							}
+						}
+						if len(jobs) > 0 {
+							@jobList(p, latestJobs(inflight, jobs), true)
+						} else {
+							@jobsEmpty(false)
+						}
+					}
+				</div>
+			</div>
+			<div class="min-w-0" data-live-part="repos">
 				@reposPanel(cards, recent)
 			</div>
-			<div class="min-w-0 lg:col-span-2">
-				@activityPanel(daily)
-			</div>
 		</div>
-		@layouts.ListCard() {
-			@layouts.ListHead("Recent jobs", -1, "") {
-				@button.Button(button.Props{Href: "/jobs", Variant: button.VariantLink, Size: button.SizeSm, Class: "h-auto px-0"}) {
-					All jobs
-				}
-			}
-			if len(jobs) > 0 {
-				@jobList(p, jobs, true)
-			} else {
-				@jobsEmpty(false)
-			}
-		}
 	}
 }
 
@@ -136,40 +129,49 @@ templ setupRow(tone layouts.Tone, state, label, detail string, mono bool, href, 
 	</li>
 }
 
-// statTile is one number on Overview, in the two-tone frame every panel uses:
-// label on the frame, the number and its context on the inset.
+// statTile is one number on Overview with its context under it.
 templ statTile(t dashTile) {
-	<section data-slot="list-card" class="bg-muted/60 rounded-xl border p-1">
-		<div data-slot="list-head" class="text-muted-foreground flex items-center justify-between gap-2 px-3 pt-1.5 pb-2 text-sm">
-			<span>{ t.Label }</span>
-			@t.Icon(icon.Props{Class: "size-4 shrink-0"})
+	<section class="bg-card min-w-0 rounded-xl border px-4 py-3.5 shadow-[0_1px_2px_rgb(26_29_25/0.04)]">
+		<h2 class="text-muted-foreground flex items-center gap-1.5 text-xs font-medium">
+			@t.Icon(icon.Props{Class: "size-3.5 shrink-0"})
+			{ t.Label }
+		</h2>
+		<div class="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+			<p class="text-[1.75rem] leading-none font-semibold tracking-tight tabular-nums">{ t.Value }<span class="text-muted-foreground text-base font-normal tracking-normal">{ t.Unit }</span></p>
+			if t.Chip != "" {
+				<span title={ t.ChipHint }>
+					@layouts.Status(t.Chip, t.ChipTone)
+				</span>
+			}
 		</div>
-		<div class="px-4 pt-3.5 pb-3">
-			<div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-				<p class="text-3xl leading-none font-semibold tracking-tight tabular-nums">{ t.Value }<span class="text-muted-foreground/60 font-normal">{ t.Unit }</span></p>
-				if t.Chip != "" {
-					<span title={ t.ChipHint }>
-						@layouts.Status(t.Chip, t.ChipTone)
-					</span>
-				}
-			</div>
-			<div class="text-muted-foreground mt-3 space-y-0.5 border-t pt-2.5 text-xs">
-				for _, l := range t.Lines {
-					<p class="truncate">
-						{ l[0] }
-						<span class="text-foreground font-medium">{ l[1] }</span>
-					</p>
-				}
-			</div>
+		<div class="text-muted-foreground mt-2.5 space-y-0.5 text-xs">
+			for _, l := range t.Lines {
+				<p class="truncate">
+					{ l[0] }
+					<span class={ templ.KV("text-foreground", l[0] != "") }>{ l[1] }</span>
+				</p>
+			}
 		</div>
 	</section>
 }
 
+// historyStrip is a repo's last ten runs as a strip of bars.
+templ historyStrip(jobs []store.Job) {
+	<span class="flex shrink-0 gap-[3px]" role="img" aria-label={ historyLabel(jobs) }>
+		for i := len(jobs); i < 10; i++ {
+			<span class="bg-muted h-4 w-1 rounded-full"></span>
+		}
+		for _, j := range jobs {
+			<span class={ "h-4 w-1 rounded-full", historyClass(j) } title={ web.JobStatusLabel(j) + " · " + jobRefLabel(j) + " · " + web.Ago(j.CreatedAt) }></span>
+		}
+	</span>
+}
+
 // reposPanel is every enabled repo with its last ten runs as a strip of
-// squares, oldest on the left: a repo that has been flaky reads differently
+// bars, oldest on the left: a repo that has been flaky reads differently
 // from one that just broke.
 templ reposPanel(cards []dashRepo, recent []store.Job) {
-	{{ hist := repoHistory(recent) }}
+	{{ hist := RepoHistory(recent) }}
 	@layouts.ListCard() {
 		@layouts.ListHead("Repos", len(cards), "Last ten runs, newest on the right.") {
 			@button.Button(button.Props{Href: "/repos", Variant: button.VariantLink, Size: button.SizeSm, Class: "h-auto px-0"}) {
@@ -179,25 +181,19 @@ templ reposPanel(cards []dashRepo, recent []store.Job) {
 		if len(cards) > 0 {
 			@layouts.List() {
 				for _, c := range cards {
-					<li class="relative px-3 py-2.5 transition-colors hover:bg-muted/40">
-						<div class="flex min-w-0 items-center gap-2">
-							<span class={ "size-2 shrink-0 rounded-full", repoDotClass(c.LastJob) } aria-hidden="true"></span>
-							<a class="row-link min-w-0 flex-1 truncate text-sm font-medium" href={ templ.SafeURL("/repos/" + itoa64(c.ID)) } title={ c.Repo }>{ c.Repo }</a>
-						</div>
-						<div class="mt-1.5 flex items-center justify-between gap-3 pl-4">
-							<span class="text-muted-foreground truncate text-xs">
+					<li class="relative flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-muted/50">
+						@layouts.Glyph(repoTone(c.LastJob), toneText(c.LastJob))
+						<div class="min-w-0 flex-1">
+							<a class="row-link block truncate text-sm font-medium" href={ templ.SafeURL("/repos/" + itoa64(c.ID)) } title={ c.Repo }>{ c.Repo }</a>
+							<p class="text-muted-foreground mt-0.5 truncate text-xs">
 								if c.LastJob.ID != "" {
-									{ web.JobStatusLabel(c.LastJob) } · { jobRefLabel(c.LastJob) } · { web.Ago(c.LastJob.CreatedAt) }
+									{ web.JobStatusLabel(c.LastJob) } · { web.Ago(c.LastJob.CreatedAt) }
 								} else {
 									no runs yet
 								}
-							</span>
-							<span class="flex shrink-0 gap-0.5" role="img" aria-label={ historyLabel(hist[c.Repo]) }>
-								for _, j := range hist[c.Repo] {
-									<span class={ "h-3.5 w-1.5 rounded-[2px]", historyClass(j) } title={ web.JobStatusLabel(j) + " · " + jobRefLabel(j) + " · " + web.Ago(j.CreatedAt) }></span>
-								}
-							</span>
+							</p>
 						</div>
+						@historyStrip(hist[c.Repo])
 					</li>
 				}
 			}
@@ -282,11 +278,11 @@ func historyClass(j store.Job) string {
 	return "bg-chart-other"
 }
 
-func repoDotClass(j store.Job) string {
+func repoTone(j store.Job) layouts.Tone {
 	if j.ID == "" {
-		return "bg-muted-foreground/40"
+		return layouts.ToneNeutral
 	}
-	return jobDotClass(j)
+	return jobTone(j)
 }
 
 func historyLabel(jobs []store.Job) string {

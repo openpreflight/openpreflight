@@ -96,6 +96,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /runs/{id}", s.pageRun)
 	mux.Handle("GET /assets/css/output.css", web.CSSHandler())
 	mux.Handle("GET /assets/brand/logo.svg", web.LogoHandler())
+	mux.Handle("GET /assets/js/app.js", web.AppJSHandler())
+	mux.Handle("GET /assets/fonts/{file}", web.FontHandler())
 	mux.Handle("GET /components/{bundle}", components.ScriptsHandler())
 
 	// Unauthenticated entry points.

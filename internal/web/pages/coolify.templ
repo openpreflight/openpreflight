@@ -168,8 +168,8 @@ templ Coolify(p web.Page) {
 // once there is something in the list, and open when editing or when it is the
 // only thing on the page.
 templ coolifyForm(p web.Page, editing bool, edit store.CoolifyInstance, alone bool) {
-	<details id="add" data-slot="list-card" class="group bg-muted/60 text-card-foreground mb-6 scroll-mt-20 rounded-xl border p-1" open?={ editing || alone }>
-		<summary data-slot="list-head" class="flex cursor-pointer list-none items-center gap-2 px-3 pt-2 pb-2.5 [&::-webkit-details-marker]:hidden">
+	<details id="add" data-slot="list-card" class="group bg-card text-card-foreground mb-5 scroll-mt-20 overflow-hidden rounded-xl border shadow-[0_1px_2px_rgb(26_29_25/0.04)]" open?={ editing || alone }>
+		<summary data-slot="list-head" class="flex cursor-pointer list-none items-center gap-2 px-4 py-3 [&::-webkit-details-marker]:hidden">
 			@icon.ChevronRight(icon.Props{Class: "text-muted-foreground size-4 transition-transform group-open:rotate-90"})
 			<h2 class="text-sm font-semibold">
 				if editing {

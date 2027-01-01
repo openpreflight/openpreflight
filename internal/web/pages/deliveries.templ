@@ -25,7 +25,7 @@ templ Deliveries(p web.Page) {
 			</div>
 		}
 		@layouts.ListCard() {
-			<form method="get" action="/deliveries" class="flex flex-wrap items-center gap-2 border-b px-4 py-3" aria-label="Filter deliveries" onchange="this.requestSubmit()">
+			<form method="get" action="/deliveries" class="flex flex-wrap items-center gap-2 px-4 py-3" aria-label="Filter deliveries" onchange="this.requestSubmit()">
 				@selectcomp.Select(selectcomp.Props{ID: "outcome-list", Name: "outcome", DefaultValue: outcome}) {
 					@selectcomp.Trigger(selectcomp.TriggerProps{ID: "outcome", Class: "w-[11rem] shrink-0", Attributes: templ.Attributes{"aria-label": "Result"}}) {
 						@selectcomp.Value(selectcomp.ValueProps{Placeholder: "All results"})

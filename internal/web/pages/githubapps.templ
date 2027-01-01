@@ -299,7 +299,7 @@ templ GitHubAppsEditorPage(p web.Page) {
 			// recommendation; nothing here ranks them in prose.
 			@appManifestCard(p, settings)
 			<details class="group">
-				<summary class="bg-muted/60 hover:bg-muted mb-6 flex cursor-pointer list-none items-center gap-2.5 rounded-xl border px-4 py-3 text-sm font-medium transition-colors [&::-webkit-details-marker]:hidden">
+				<summary class="bg-card hover:bg-muted/50 mb-5 flex cursor-pointer list-none items-center gap-2.5 rounded-xl border px-4 py-3 text-sm font-medium transition-colors [&::-webkit-details-marker]:hidden">
 					@icon.ChevronRight(icon.Props{Class: "size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"})
 					<span>Paste credentials from an App you registered yourself</span>
 					<span class="text-muted-foreground ml-auto text-xs font-normal">GitHub Enterprise</span>
@@ -323,7 +323,7 @@ templ appManifestCard(p web.Page, settings store.Settings) {
 		}
 		<div>
 			if settings.PublicBaseURL != "" {
-				<div class="p-4">
+				<div>
 					@detailList() {
 						@detailRow("Webhook URL") {
 							<span class="font-mono break-all">{ webhookHint(settings.PublicBaseURL) }</span>

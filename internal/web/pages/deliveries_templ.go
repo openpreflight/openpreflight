@@ -88,7 +88,7 @@ func Deliveries(p web.Page) templ.Component {
 					}()
 				}
 				ctx = templ.InitializeContext(ctx)
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "<form method=\"get\" action=\"/deliveries\" class=\"flex flex-wrap items-center gap-2 border-b px-4 py-3\" aria-label=\"Filter deliveries\" onchange=\"this.requestSubmit()\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "<form method=\"get\" action=\"/deliveries\" class=\"flex flex-wrap items-center gap-2 px-4 py-3\" aria-label=\"Filter deliveries\" onchange=\"this.requestSubmit()\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

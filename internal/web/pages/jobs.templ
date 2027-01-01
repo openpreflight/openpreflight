@@ -22,61 +22,74 @@ templ Jobs(p web.Page) {
 		@layouts.ListCard() {
 			<div>
 				@jobsFilter(repo, status, jobLimitOf(m))
-				if len(list) > 0 {
-					@jobList(p, list, true)
-				} else {
-					@jobsEmpty(jobFiltered(m))
-				}
+				<div data-live-part="jobs">
+					if len(list) > 0 {
+						@jobDays(p, list)
+					} else {
+						@jobsEmpty(jobFiltered(m))
+					}
+				</div>
 				@jobsPager(m, len(list))
 			</div>
 		}
 	}
 }
 
-// jobsFilter is the list's header. Picking a status reloads at once; the repo
-// box submits on Enter.
+// jobsFilter is the list's header: the states as tabs, and a repo box that
+// submits on Enter. Filtering keeps the page size; it only starts over at
+// page 1.
 templ jobsFilter(repo, status string, limit int) {
-	<form method="get" action="/jobs" class="flex flex-wrap items-center gap-2 border-b px-4 py-3" aria-label="Filter jobs" onchange="this.requestSubmit()">
-		// Filtering keeps the chosen page size; it only starts over at page 1.
-		if limit != jobPageSize {
-			<input type="hidden" name="limit" value={ itoa(limit) }/>
-		}
-		@selectcomp.Select(selectcomp.Props{ID: "status-list", Name: "status", DefaultValue: status}) {
-			@selectcomp.Trigger(selectcomp.TriggerProps{ID: "status", Class: "w-[10rem] shrink-0", Attributes: templ.Attributes{"aria-label": "Status"}}) {
-				@selectcomp.Value(selectcomp.ValueProps{Placeholder: allStatuses})
-			}
-			@selectcomp.Content(selectcomp.ContentProps{DisableAlignItemWithTrigger: true, Align: selectcomp.AlignStart}) {
-				@selectcomp.Item(selectcomp.ItemProps{Value: ""}) {
-					{ allStatuses }
+	<div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b px-3 py-2.5">
+		<nav aria-label="Job status" class="no-scrollbar -mx-1 min-w-0 overflow-x-auto px-1">
+			<ul class="flex gap-0.5 text-sm">
+				for _, st := range append([]string{""}, jobTabs...) {
+					<li>
+						<a
+							href={ templ.SafeURL(jobsPath(repo, st, limit, 0)) }
+							aria-current?={ st == status }
+							class={ "flex h-8 items-center rounded-md px-2.5 whitespace-nowrap transition-colors", templ.KV("bg-muted text-foreground font-medium", st == status), templ.KV("text-muted-foreground hover:text-foreground", st != status) }
+						>
+							if st == "" {
+								All
+							} else {
+								<span class="first-letter:uppercase inline-block">{ statusLabel(st) }</span>
+							}
+						</a>
+					</li>
 				}
-				for _, st := range store.JobStatuses {
-					@selectcomp.Item(selectcomp.ItemProps{Value: st}) {
-						{ statusLabel(st) }
-					}
+			</ul>
+		</nav>
+		<form method="get" action="/jobs" role="search" class="flex w-full items-center gap-2 sm:w-64">
+			if limit != jobPageSize {
+				<input type="hidden" name="limit" value={ itoa(limit) }/>
+			}
+			if status != "" {
+				<input type="hidden" name="status" value={ status }/>
+			}
+			<div class="relative min-w-0 flex-1">
+				@icon.Search(icon.Props{Class: "text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2"})
+				@input.Input(input.Props{
+					ID:          "repo",
+					Name:        "repo",
+					Type:        "search",
+					Placeholder: "owner/name",
+					Value:       repo,
+					Class:       "h-8 pl-8",
+					Attributes:  templ.Attributes{"aria-label": "Filter by repo", "autocomplete": "off", "spellcheck": "false", "enterkeyhint": "search"},
+				})
+			</div>
+			if repo != "" {
+				@button.Button(button.Props{Href: jobsPath("", status, limit, 0), Variant: button.VariantGhost, Size: button.SizeSm}) {
+					Clear
 				}
 			}
-		}
-		<div class="relative order-last min-w-0 basis-full sm:order-none sm:max-w-xs sm:flex-1 sm:basis-auto">
-			@icon.Search(icon.Props{Class: "text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2"})
-			@input.Input(input.Props{
-				ID:          "repo",
-				Name:        "repo",
-				Type:        "search",
-				Placeholder: "Filter by repo, owner/name",
-				Value:       repo,
-				Class:       "pl-8",
-				Attributes:  templ.Attributes{"aria-label": "Repo", "autocomplete": "off", "spellcheck": "false"},
-			})
-		</div>
-		@button.Button(button.Props{Type: button.TypeSubmit, Size: button.SizeSm, Variant: button.VariantSecondary}) {
-			Filter
-		}
-		if repo != "" || status != "" {
-			@button.Button(button.Props{Href: "/jobs", Variant: button.VariantGhost, Size: button.SizeSm}) {
-				Clear
-			}
-		}
-	</form>
+		</form>
+	</div>
+}
+
+// jobTabs is the order people look for: what runs, then what went wrong.
+var jobTabs = []string{
+	store.JobInProgress, store.JobQueued, store.JobFailure, store.JobError, store.JobSuccess, store.JobSkipped, store.JobCancelled,
 }
 
 // jobsPager is the list's footer: rows per page on the left, where you are

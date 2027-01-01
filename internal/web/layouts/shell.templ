@@ -70,19 +70,68 @@ templ Shell(p web.Page) {
 					@button.Button(button.Props{
 						Variant:    button.VariantGhost,
 						Size:       button.SizeIcon,
-						Class:      "text-muted-foreground ml-auto",
+						Class:      "text-muted-foreground ml-auto md:hidden",
+						Attributes: templ.Attributes{"type": "button", "aria-label": "Search", "data-search-open": true},
+					}) {
+						@icon.Search(icon.Props{Class: "size-4"})
+					}
+					@button.Button(button.Props{
+						Variant:    button.VariantGhost,
+						Size:       button.SizeIcon,
+						Class:      "text-muted-foreground md:ml-auto",
 						Attributes: templ.Attributes{"type": "button", "aria-label": "Refresh", "title": "Refresh", "onclick": templ.JSUnsafeFuncCall("location.replace(location.pathname + location.search)")},
 					}) {
 						@icon.RefreshCw(icon.Props{Class: "size-4"})
 					}
 					</div>
 				</header>
-				<div id="main" class="w-full min-w-0 px-4 pb-16 pt-6 sm:px-6 md:pt-8 lg:px-8">
+				<div id="main" class="mx-auto w-full max-w-[90rem] min-w-0 px-4 pt-6 pb-16 sm:px-6 lg:px-8">
 					{ children... }
 				</div>
 			}
 		}
+		@quickSearch()
 	}
+}
+
+// pagesIndex is every place quick search can go to, in sidebar order.
+var pagesIndex = [][3]string{
+	{"Overview", "/", ""},
+	{"Jobs", "/jobs", ""},
+	{"Repos", "/repos", ""},
+	{"Status", "/status", ""},
+	{"GitHub Apps", "/github-apps", ""},
+	{"Coolify", "/coolify", ""},
+	{"Settings", "/settings", "configuration"},
+	{"Failed jobs", "/jobs?status=failure", ""},
+	{"Running jobs", "/jobs?status=in_progress", ""},
+	{"Pick repositories", "/repos/pick", "add"},
+	{"Add a repository", "/repos/new", ""},
+	{"Add a GitHub App", "/github-apps/new", ""},
+	{"Webhook deliveries", "/deliveries", ""},
+	{"Runner settings", "/settings/runner", "Docker, limits, forks"},
+	{"Log settings", "/settings/logs", "size, retention"},
+	{"Notifications", "/settings/notifications", "Slack, Discord"},
+	{"API tokens", "/settings/tokens", ""},
+	{"Admin", "/settings/admin", "password"},
+}
+
+// quickSearch is the ⌘K box. The app script fills the list from these links,
+// and from the API when it opens.
+templ quickSearch() {
+	<dialog id="cmdk" class="cmdk" aria-label="Quick search">
+		<div class="flex items-center gap-3 border-b px-4">
+			@icon.Search(icon.Props{Class: "text-muted-foreground size-4 shrink-0"})
+			<input type="text" role="combobox" aria-expanded="true" aria-controls="cmdk-list" aria-autocomplete="list" aria-label="Search pages, repositories and runs" placeholder="Search pages, repositories and runs" autocomplete="off" spellcheck="false" autofocus/>
+			<kbd>esc</kbd>
+		</div>
+		<ul id="cmdk-list" role="listbox" aria-label="Results"></ul>
+		<div hidden>
+			for _, l := range pagesIndex {
+				<a href={ templ.SafeURL(l[1]) } data-nav-item={ l[0] } data-nav-hint={ l[2] }></a>
+			}
+		</div>
+	</dialog>
 }
 
 templ Crumbs(p web.Page) {
@@ -129,11 +178,19 @@ templ AppSidebar(p web.Page) {
 		}
 		@sidebar.Content() {
 			@sidebar.Group() {
-				@sidebar.GroupLabel() {
-					Workspace
-				}
 				@sidebar.GroupContent() {
 					@sidebar.Menu() {
+						@sidebar.MenuItem(sidebar.MenuItemProps{Class: "mb-3"}) {
+							@sidebar.MenuButton(sidebar.MenuButtonProps{
+								Tooltip:    "Search",
+								Class:      "border-sidebar-border bg-background/60 text-muted-foreground border group-data-[collapsible=icon]:border-0 group-data-[collapsible=icon]:bg-transparent",
+								Attributes: templ.Attributes{"type": "button", "data-search-open": true, "aria-haspopup": "dialog"},
+							}) {
+								@icon.Search()
+								<span>Search</span>
+								<span class="ml-auto flex gap-0.5" aria-hidden="true"><kbd data-mod-key>Ctrl</kbd><kbd>K</kbd></span>
+							}
+						}
 						@sidebar.MenuItem() {
 							@sidebar.MenuButton(sidebar.MenuButtonProps{Href: "/", IsActive: p.Nav == "home", Tooltip: "Overview"}) {
 								@icon.LayoutDashboard()
@@ -145,11 +202,14 @@ templ AppSidebar(p web.Page) {
 								@icon.Workflow()
 								<span>Jobs</span>
 							}
-							if p.InFlightCount > 0 {
-								@sidebar.MenuBadge() {
-									{ itoa(p.InFlightCount) }
+							<span class="contents" data-live-part="nav-jobs">
+								if p.InFlightCount > 0 {
+									@sidebar.MenuBadge(sidebar.MenuBadgeProps{Class: "top-1.5 gap-1.5"}) {
+										@Glyph(ToneLive, "text-info size-3")
+										{ itoa(p.InFlightCount) }
+									}
 								}
-							}
+							</span>
 						}
 						@sidebar.MenuItem() {
 							@sidebar.MenuButton(sidebar.MenuButtonProps{Href: "/repos", IsActive: p.Nav == "repos", Tooltip: "Repos"}) {

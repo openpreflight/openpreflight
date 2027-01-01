@@ -5,8 +5,9 @@
 package web
 
 import (
+	"bytes"
 	"crypto/sha256"
-	_ "embed"
+	"embed"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -30,6 +31,18 @@ var CSSURL = func() string {
 	return "/assets/css/output.css?v=" + hex.EncodeToString(sum[:6])
 }()
 
+//go:embed assets/js/app.js
+var appJS []byte
+
+// AppJSURL is the app script's address, versioned like CSSURL.
+var AppJSURL = func() string {
+	sum := sha256.Sum256(appJS)
+	return "/assets/js/app.js?v=" + hex.EncodeToString(sum[:6])
+}()
+
+//go:embed assets/fonts/*.woff2
+var fonts embed.FS
+
 //go:embed assets/brand/logo.svg
 var brandLogo []byte
 
@@ -41,15 +54,19 @@ type Crumb struct {
 
 // Page is the data every view receives.
 type Page struct {
-	Title            string
-	Nav              string
-	User             *store.User
-	Flash            string
-	FlashKind        string // ok | warn | err
-	CSRFToken        string
-	Data             any
-	Narrow           bool // login / setup: narrower main column
-	RefreshSeconds   int  // meta-refresh while a job is in flight
+	Title     string
+	Nav       string
+	User      *store.User
+	Flash     string
+	FlashKind string // ok | warn | err
+	CSRFToken string
+	Data      any
+	Narrow    bool // login / setup: narrower main column
+	// RefreshSeconds is how often the page updates in place. Without the app
+	// script the whole page reloads, so it is for pages with no form to lose;
+	// LiveSeconds is the same without that fallback.
+	RefreshSeconds   int
+	LiveSeconds      int
 	InFlightCount    int
 	DockerAvailable  bool
 	DockerHost       string
@@ -72,6 +89,30 @@ func CSSHandler() http.Handler {
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
 		w.Header().Set("Cache-Control", "public, max-age=3600")
 		io.WriteString(w, outputCSS)
+	})
+}
+
+// AppJSHandler serves the app's own script.
+func AppJSHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(appJS))
+	})
+}
+
+// FontHandler serves the two typefaces of the UI. A font file never changes
+// under its name.
+func FontHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, err := fonts.ReadFile("assets/fonts/" + r.PathValue("file"))
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "font/woff2")
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		w.Write(b)
 	})
 }
 
@@ -99,6 +140,7 @@ type BindingRow struct {
 	AppName     string
 	CoolifyName string
 	LastJob     store.Job
+	Recent      []store.Job // the last ten that ended, oldest first
 }
 
 // PickerRepo is one row of the repo picker.
