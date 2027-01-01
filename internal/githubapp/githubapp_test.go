@@ -445,3 +445,58 @@ func TestCommitFiles(t *testing.T) {
 		t.Fatal("missing commit should fail")
 	}
 }
+
+func TestCheckRunCallsSurviveAnOutage(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		status    int
+		failures  int
+		wantCalls int
+		wantErr   bool
+	}{
+		{"brief outage", http.StatusBadGateway, 2, 3, false},
+		{"long outage", http.StatusBadGateway, 100, 4, true},
+		{"no permission", http.StatusForbidden, 100, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/access_tokens") {
+					fmt.Fprint(w, `{"token":"t"}`)
+					return
+				}
+				calls++
+				if calls <= tc.failures {
+					w.WriteHeader(tc.status)
+					return
+				}
+				fmt.Fprint(w, `{"id":555}`)
+			}))
+			defer srv.Close()
+			_, pemData := testKey(t)
+			c, err := New(4242, pemData, srv.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.retryWaits = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+			_, err = c.CreateCheckRun(context.Background(), 101, CreateCheckRunInput{Repo: "acme/api", Name: "ci", HeadSHA: "abc"})
+			if calls != tc.wantCalls || (err != nil) != tc.wantErr {
+				t.Fatalf("%d calls, err %v", calls, err)
+			}
+			if err != nil && Retryable(err) != (tc.status >= 500) {
+				t.Fatalf("Retryable(%v) = %v", err, Retryable(err))
+			}
+		})
+	}
+}
+
+func TestRateLimitIsRetryable(t *testing.T) {
+	for body, want := range map[string]bool{
+		`{"message":"You have exceeded a secondary rate limit"}`: true,
+		`{"message":"Resource not accessible by integration"}`:   false,
+	} {
+		if got := Retryable(&APIError{Status: http.StatusForbidden, Body: body}); got != want {
+			t.Errorf("%s: %v", body, got)
+		}
+	}
+}

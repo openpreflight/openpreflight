@@ -43,6 +43,10 @@ type Runner struct {
 	log     *slog.Logger
 
 	notify chan struct{}
+	// stopping is closed when the server shuts down. Start sets it.
+	stopping <-chan struct{}
+	// completeWaits are the pauses between the later tries of a completion.
+	completeWaits []time.Duration
 
 	wg      sync.WaitGroup
 	mu      sync.Mutex
@@ -59,6 +63,8 @@ func New(st *store.Store, cfg config.Config, log *slog.Logger) *Runner {
 		clients: newClientCache(),
 		log:     log,
 		notify:  make(chan struct{}, 1),
+		completeWaits: []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute,
+			10 * time.Minute, 20 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour},
 		running: map[string]context.CancelFunc{},
 	}
 }
@@ -77,6 +83,7 @@ func (r *Runner) DropClient(appID int64) { r.clients.Drop(appID) }
 // Start runs the claim loop until ctx is done. A job interrupted by a restart is
 // requeued first: Coolify redeploys restart the container mid-job.
 func (r *Runner) Start(ctx context.Context) {
+	r.stopping = ctx.Done()
 	if n, err := r.store.RequeueStaleJobs(); err != nil {
 		r.log.Error("requeue interrupted jobs", "error", err)
 	} else if n > 0 {
@@ -310,17 +317,22 @@ func (r *Runner) runJob(parent context.Context, job store.Job, settings store.Se
 		// PATCH that never leaves would hang a required check in_progress.
 		patchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), completeTimeout)
 		defer cancel()
-		if err := client.CompleteCheckRun(patchCtx, job.InstallationID, githubapp.CompleteCheckRunInput{
+		in := githubapp.CompleteCheckRunInput{
 			Repo:       job.Repo,
 			CheckRunID: checkRunID,
 			Conclusion: conclusion,
 			DetailsURL: detailsURL,
 			Output:     &out,
-		}); err != nil {
+		}
+		if err := client.CompleteCheckRun(patchCtx, job.InstallationID, in); err != nil {
 			// The build result is already in the database and the log; a failed
 			// PATCH must not be reported as a build failure.
 			r.log.Error("complete check run", "job", job.ID, "error", err)
 			w.Printf("\nwarning: could not update the Check Run: %v\n", err)
+			if githubapp.Retryable(err) {
+				w.Printf("the server tries again in the background\n")
+				r.completeLater(client, job, in)
+			}
 		}
 	}
 
@@ -627,6 +639,36 @@ func (r *Runner) runJob(parent context.Context, job store.Job, settings store.Se
 		complete("success", results, filterNote)
 	}
 	return nil
+}
+
+// completeLater keeps trying to report a result that GitHub did not take, for
+// about four hours. Without it a required check stays in progress forever. It
+// does not hold the job's slot. A shutdown gets one last try.
+func (r *Runner) completeLater(client *githubapp.Client, job store.Job, in githubapp.CompleteCheckRunInput) {
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		for _, wait := range r.completeWaits {
+			last := false
+			select {
+			case <-r.stopping:
+				last = true
+			case <-time.After(wait):
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), completeTimeout)
+			err := client.CompleteCheckRun(ctx, job.InstallationID, in)
+			cancel()
+			if err == nil {
+				r.log.Info("completed the check run on a later try", "job", job.ID)
+				return
+			}
+			if last || !githubapp.Retryable(err) {
+				r.log.Error("gave up on the check run", "job", job.ID, "error", err)
+				return
+			}
+		}
+		r.log.Error("gave up on the check run: GitHub did not take it for hours", "job", job.ID)
+	}()
 }
 
 // fail records a terminal error that is ours, not the build's.

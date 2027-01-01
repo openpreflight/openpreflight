@@ -1012,3 +1012,29 @@ func TestRunnerPipelineFileRaisesTheTimeout(t *testing.T) {
 		h.wantCompleted(t, "cancelled")
 	})
 }
+
+// GitHub being down when a job ends must not leave its check in progress.
+func TestRunnerCompletesTheCheckRunAfterAnOutage(t *testing.T) {
+	h := newHarness(t)
+	h.runner.completeWaits = []time.Duration{100 * time.Millisecond, 100 * time.Millisecond, 100 * time.Millisecond}
+	sha := testsupport.NewRepo(t, h.repos, "acme/api", map[string]string{
+		".ci.yml": "test: echo step-started; sleep 2\n",
+	})
+	b := h.binding(t, store.BindingInput{Repo: "acme/api", Enabled: true})
+	job, err := h.store.EnqueueJob(store.JobInput{
+		BindingID: b.ID, GitHubAppID: h.app.ID, Repo: "acme/api", SHA: sha, InstallationID: 101,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go h.runner.Start(ctx)
+	waitFor(t, "the step to start", func() bool {
+		body, _ := logs.Read(h.cfg.LogDir(), job.ID)
+		return strings.Contains(body, "\nstep-started")
+	})
+	h.github.Outage(5) // the four quick tries, and the first later one
+	waitFor(t, "the completion", func() bool { return len(h.github.CompletedCheckRuns()) > 0 })
+	h.wantCompleted(t, "success")
+}

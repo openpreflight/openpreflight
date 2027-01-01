@@ -23,6 +23,7 @@ type GitHub struct {
 	patched     []CheckRunCall
 	tokens      int
 	failNext    map[string]int
+	outage      int
 	commitFiles map[string]commitFilesStub
 	// compareFiles is keyed "base...head".
 	compareFiles map[string][]map[string]any
@@ -183,9 +184,30 @@ func NewGitHub(t *testing.T, root string) *GitHub {
 		http.NotFound(w, r)
 	})
 
-	f.Server = httptest.NewServer(mux)
+	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/check-runs") {
+			f.mu.Lock()
+			down := f.outage > 0
+			if down {
+				f.outage--
+			}
+			f.mu.Unlock()
+			if down {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	}))
 	t.Cleanup(f.Close)
 	return f
+}
+
+// Outage answers the next n Check Run calls with a 502.
+func (f *GitHub) Outage(n int) {
+	f.mu.Lock()
+	f.outage = n
+	f.mu.Unlock()
 }
 
 // FailNext makes the named operation fail once ("token", "create-check",
