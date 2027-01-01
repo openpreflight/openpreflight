@@ -41,7 +41,7 @@ templ Deliveries(p web.Page) {
 						}
 					}
 				}
-				<div class="relative min-w-0 flex-1 sm:max-w-xs">
+				<div class="relative order-last min-w-0 basis-full sm:order-none sm:max-w-xs sm:flex-1 sm:basis-auto">
 					@icon.Search(icon.Props{Class: "text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2"})
 					@input.Input(input.Props{ID: "repo", Name: "repo", Type: "search", Placeholder: "Repo, owner/name", Value: repo, Class: "pl-8", Attributes: templ.Attributes{"aria-label": "Repo", "autocomplete": "off", "spellcheck": "false"}})
 				</div>
@@ -74,11 +74,11 @@ templ Deliveries(p web.Page) {
 }
 
 templ deliveryRow(d store.Delivery, app string) {
-	<li class="relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3 has-[.row-link]:hover:bg-muted/40 sm:grid-cols-[7.5rem_minmax(0,1fr)_5.5rem]">
-		<div class="order-last sm:order-none">
+	<li class="relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3 has-[.row-link]:hover:bg-muted/40 sm:grid-cols-[7.5rem_minmax(0,1fr)_5.5rem]">
+		<div>
 			@layouts.Status(deliveryLabel(d.Outcome), deliveryTone(d.Outcome))
 		</div>
-		<div class="col-span-2 min-w-0 sm:col-span-1">
+		<div class="order-first col-span-2 min-w-0 sm:order-none sm:col-span-1">
 			if d.JobID != "" {
 				<a class="row-link block truncate text-sm font-medium" href={ templ.SafeURL("/runs/" + d.JobID) }>{ orDefault(d.Repo, app) }</a>
 			} else {

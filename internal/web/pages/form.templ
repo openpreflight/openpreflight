@@ -64,11 +64,21 @@ templ unitInput(unit string) {
 	</div>
 }
 
+// optionLabel is what the select shows until its script runs.
+func optionLabel(options [][2]string, value string) string {
+	for _, o := range options {
+		if o[0] == value {
+			return o[1]
+		}
+	}
+	return ""
+}
+
 // choice is a select over a fixed list of value and label pairs.
 templ choice(id, name, value string, options [][2]string) {
 	@selectcomp.Select(selectcomp.Props{ID: id + "-list", Name: name, DefaultValue: value}) {
 		@selectcomp.Trigger(selectcomp.TriggerProps{ID: id, Class: "w-48"}) {
-			@selectcomp.Value()
+			@selectcomp.Value(selectcomp.ValueProps{Placeholder: optionLabel(options, value)})
 		}
 		@selectcomp.Content(selectcomp.ContentProps{DisableAlignItemWithTrigger: true, Align: selectcomp.AlignStart}) {
 			for _, o := range options {
