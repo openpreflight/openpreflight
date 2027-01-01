@@ -1,0 +1,100 @@
+package pages
+
+import (
+	"github.com/openpreflight/openpreflight/internal/store"
+	"github.com/openpreflight/openpreflight/internal/web"
+	"github.com/openpreflight/openpreflight/internal/web/components/button"
+	"github.com/openpreflight/openpreflight/internal/web/components/icon"
+	"github.com/openpreflight/openpreflight/internal/web/components/input"
+	selectcomp "github.com/openpreflight/openpreflight/internal/web/components/select"
+	"github.com/openpreflight/openpreflight/internal/web/layouts"
+)
+
+// Deliveries answers "I pushed and nothing happened": what GitHub sent, and
+// what this server did with it.
+templ Deliveries(p web.Page) {
+	{{ m := asMap(p.Data) }}
+	{{ list := get[[]store.Delivery](m, "Deliveries") }}
+	{{ outcome := str(m, "Outcome") }}
+	{{ repo := str(m, "Repo") }}
+	@layouts.Shell(p) {
+		@layouts.PageHead("Webhook deliveries", "What GitHub sent, newest first, and what this server did with it. If a push is not here, GitHub did not reach this server.")
+		for _, rej := range get[[]web.Rejection](m, "Rejected") {
+			<div class="mb-4">
+				@layouts.Notice(layouts.ToneWarning, rejectionTitle(rej), "The signature did not match, last "+web.Ago(rej.Last)+". If GitHub sent them, the webhook secret here is not the one set on the App.")
+			</div>
+		}
+		@layouts.ListCard() {
+			<form method="get" action="/deliveries" class="flex flex-wrap items-center gap-2 border-b px-4 py-3" aria-label="Filter deliveries" onchange="this.requestSubmit()">
+				@selectcomp.Select(selectcomp.Props{ID: "outcome-list", Name: "outcome", DefaultValue: outcome}) {
+					@selectcomp.Trigger(selectcomp.TriggerProps{ID: "outcome", Class: "w-[11rem] shrink-0", Attributes: templ.Attributes{"aria-label": "Result"}}) {
+						@selectcomp.Value(selectcomp.ValueProps{Placeholder: "All results"})
+					}
+					@selectcomp.Content(selectcomp.ContentProps{DisableAlignItemWithTrigger: true, Align: selectcomp.AlignStart}) {
+						@selectcomp.Item(selectcomp.ItemProps{Value: ""}) {
+							All results
+						}
+						for _, o := range store.DeliveryOutcomes {
+							@selectcomp.Item(selectcomp.ItemProps{Value: o}) {
+								{ deliveryLabel(o) }
+							}
+						}
+					}
+				}
+				<div class="relative min-w-0 flex-1 sm:max-w-xs">
+					@icon.Search(icon.Props{Class: "text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2"})
+					@input.Input(input.Props{ID: "repo", Name: "repo", Type: "search", Placeholder: "Repo, owner/name", Value: repo, Class: "pl-8", Attributes: templ.Attributes{"aria-label": "Repo", "autocomplete": "off", "spellcheck": "false"}})
+				</div>
+				@button.Button(button.Props{Type: button.TypeSubmit, Size: button.SizeSm, Variant: button.VariantSecondary}) {
+					Filter
+				}
+				if outcome != "" || repo != "" {
+					@button.Button(button.Props{Href: "/deliveries", Variant: button.VariantGhost, Size: button.SizeSm}) {
+						Clear
+					}
+				}
+			</form>
+			if len(list) > 0 {
+				@layouts.List() {
+					for _, d := range list {
+						@deliveryRow(d, appNameOf(appsOf(m), d.GitHubAppID))
+					}
+				}
+			} else {
+				<p class="text-muted-foreground px-4 py-8 text-center text-sm">
+					if outcome != "" || repo != "" {
+						No delivery matches this filter.
+					} else {
+						GitHub has not sent anything yet.
+					}
+				</p>
+			}
+		}
+	}
+}
+
+templ deliveryRow(d store.Delivery, app string) {
+	<li class="relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3 has-[.row-link]:hover:bg-muted/40 sm:grid-cols-[7.5rem_minmax(0,1fr)_5.5rem]">
+		<div class="order-last sm:order-none">
+			@layouts.Status(deliveryLabel(d.Outcome), deliveryTone(d.Outcome))
+		</div>
+		<div class="col-span-2 min-w-0 sm:col-span-1">
+			if d.JobID != "" {
+				<a class="row-link block truncate text-sm font-medium" href={ templ.SafeURL("/runs/" + d.JobID) }>{ orDefault(d.Repo, app) }</a>
+			} else {
+				<p class="truncate text-sm font-medium">{ orDefault(d.Repo, app) }</p>
+			}
+			if d.Reason != "" {
+				<p class="text-sm [overflow-wrap:anywhere]">{ skipReasonLabel(d.Reason) }</p>
+			}
+			<p class="text-muted-foreground mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs">
+				<span class="font-mono">{ d.Event }</span>
+				<span aria-hidden="true">·</span>
+				<span>{ app }</span>
+				<span aria-hidden="true">·</span>
+				<span class="font-mono break-all" title="X-GitHub-Delivery">{ d.ID }</span>
+			</p>
+		</div>
+		<div class="text-muted-foreground text-right text-xs tabular-nums">{ web.Ago(d.ReceivedAt) }</div>
+	</li>
+}

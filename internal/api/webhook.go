@@ -45,6 +45,7 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 	// before any parsing.
 	if err := webhook.VerifySignature(secret, body, r.Header.Get("X-Hub-Signature-256")); err != nil {
 		s.log.Warn("webhook signature rejected", "app", app.Slug)
+		s.rejected.add(app)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -52,37 +53,63 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 	eventName := r.Header.Get("X-GitHub-Event")
 	deliveryID := r.Header.Get("X-GitHub-Delivery")
 
+	// From here the delivery is GitHub's, so every answer goes in the log an
+	// operator can read. Without it, "I pushed and nothing happened" has no
+	// answer outside GitHub's own App settings.
+	s.rejected.accepted(app.ID)
+	entry := store.Delivery{ID: deliveryID, GitHubAppID: app.ID, Event: eventName}
+	record := func(outcome, reason, jobID string) {
+		entry.Outcome, entry.Reason, entry.JobID = outcome, reason, jobID
+		if err := s.store.RecordDelivery(entry); err != nil {
+			s.log.Error("webhook: record delivery", "delivery", deliveryID, "error", err)
+		}
+	}
+	ignore := func(reason string) {
+		record(store.DeliveryIgnored, reason, "")
+		writeJSON(w, http.StatusAccepted, map[string]string{"status": "ignored", "reason": reason})
+	}
+	duplicate := func(jobID string) {
+		record(store.DeliveryDuplicate, "", jobID)
+		writeJSON(w, http.StatusAccepted, map[string]string{"status": "already queued", "job": jobID})
+	}
+	serverError := func() {
+		record(store.DeliveryError, "", "")
+		http.Error(w, "server error", http.StatusInternalServerError)
+	}
+
 	if eventName == "ping" {
+		record(store.DeliveryPing, "", "")
 		writeJSON(w, http.StatusOK, map[string]string{"status": "pong", "app": app.Slug})
 		return
 	}
 
 	ev, skip, err := webhook.Parse(eventName, body)
+	entry.Repo = ev.Repo
+	if ev.Action != "" {
+		entry.Event += "." + ev.Action
+	}
 	if err != nil {
 		// A malformed payload is not something a retry fixes; 202 keeps GitHub
 		// from marking the App's deliveries as failing.
 		s.log.Warn("webhook payload rejected", "app", app.Slug, "event", eventName, "error", err)
-		writeJSON(w, http.StatusAccepted, map[string]string{"status": "ignored", "reason": err.Error()})
+		ignore(err.Error())
 		return
 	}
 	if skip != "" {
-		writeJSON(w, http.StatusAccepted, map[string]string{"status": "ignored", "reason": string(skip)})
+		ignore(string(skip))
 		return
 	}
 
 	// A rerequest on another App's check is not ours to answer.
 	if ev.Name == webhook.EventCheckRun && ev.CheckRunAppID != app.AppID {
-		writeJSON(w, http.StatusAccepted, map[string]string{
-			"status": "ignored",
-			"reason": "the re-requested check run belongs to a different GitHub App",
-		})
+		ignore("the re-requested check run belongs to a different GitHub App")
 		return
 	}
 
 	settings, err := s.store.Settings()
 	if err != nil {
 		s.log.Error("webhook: read settings", "error", err)
-		http.Error(w, "server error", http.StatusInternalServerError)
+		serverError()
 		return
 	}
 
@@ -90,22 +117,16 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, store.ErrNotFound) {
 		// The bindings table *is* the allow-list: an unknown or disabled repo
 		// produces no job, however valid the signature was.
-		writeJSON(w, http.StatusAccepted, map[string]string{
-			"status": "ignored",
-			"reason": "no enabled binding for " + ev.Repo,
-		})
+		ignore("no enabled binding for " + ev.Repo)
 		return
 	}
 	if err != nil {
 		s.log.Error("webhook: binding lookup", "repo", ev.Repo, "error", err)
-		http.Error(w, "server error", http.StatusInternalServerError)
+		serverError()
 		return
 	}
 	if !binding.BranchAllowed(ev.Branch) {
-		writeJSON(w, http.StatusAccepted, map[string]string{
-			"status": "ignored",
-			"reason": "branch " + ev.Branch + " is not in this binding's branch list",
-		})
+		ignore("branch " + ev.Branch + " is not in this binding's branch list")
 		return
 	}
 
@@ -131,9 +152,7 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 	// Redeliver button reuses the delivery id, so dedup-forever would break the
 	// main debugging tool (AUDIT.md).
 	if existing, err := s.store.InFlightJobForDelivery(deliveryID); err == nil {
-		writeJSON(w, http.StatusAccepted, map[string]string{
-			"status": "already queued", "job": existing.ID,
-		})
+		duplicate(existing.ID)
 		return
 	} else if !errors.Is(err, store.ErrNotFound) {
 		s.log.Error("webhook: delivery lookup", "error", err)
@@ -152,9 +171,7 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 		if ev.Action == "requested" {
 			s.log.Info("webhook: suite already running for this commit",
 				"job", existing.ID, "repo", ev.Repo, "sha", ev.SHA)
-			writeJSON(w, http.StatusAccepted, map[string]string{
-				"status": "already queued", "job": existing.ID,
-			})
+			duplicate(existing.ID)
 			return
 		}
 		// A rerequest supersedes the run in flight. The cancelled job patches
@@ -190,10 +207,11 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		s.log.Error("webhook: enqueue", "repo", ev.Repo, "error", err)
-		http.Error(w, "server error", http.StatusInternalServerError)
+		serverError()
 		return
 	}
 	s.runner.Notify()
+	record(store.DeliveryQueued, skipReason, job.ID)
 	if skipReason != "" {
 		s.log.Info("job queued to report a skip", "job", job.ID, "repo", job.Repo,
 			"sha", job.SHA, "reason", skipReason)

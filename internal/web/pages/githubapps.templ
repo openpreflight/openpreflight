@@ -18,6 +18,9 @@ templ GitHubApps(p web.Page) {
 	{{ apps := appsOf(m) }}
 	@layouts.Shell(p) {
 		@layouts.PageHead("CI GitHub Apps", "Only a GitHub App can write commit checks. Each App has one webhook URL, and receives the repos it is installed on.") {
+			@button.Button(button.Props{Href: "/deliveries", Variant: button.VariantOutline, Size: button.SizeSm}) {
+				Webhook deliveries
+			}
 			@button.Button(button.Props{Href: "/github-apps/new", Size: button.SizeSm}) {
 				Add an App
 			}

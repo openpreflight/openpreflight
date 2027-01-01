@@ -805,6 +805,9 @@ func (r *Runner) pruneOnce() {
 	if err := r.store.PruneSessions(); err != nil {
 		r.log.Error("prune sessions", "error", err)
 	}
+	if err := r.store.TrimDeliveries(); err != nil {
+		r.log.Error("trim deliveries", "error", err)
+	}
 	if settings.LogRetentionDays <= 0 {
 		return
 	}

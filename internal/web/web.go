@@ -183,3 +183,10 @@ func JobStatusLabel(j store.Job) string {
 		return j.Status
 	}
 }
+
+// Rejection is how many deliveries to one App failed the signature check.
+type Rejection struct {
+	App   string    `json:"app"`
+	Count int       `json:"count"`
+	Last  time.Time `json:"last"`
+}

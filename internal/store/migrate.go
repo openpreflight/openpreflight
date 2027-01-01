@@ -240,6 +240,15 @@ ALTER TABLE settings ADD COLUMN job_memory_mb INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE settings ADD COLUMN job_cpus REAL NOT NULL DEFAULT 0;
 ALTER TABLE settings ADD COLUMN job_pids_limit INTEGER NOT NULL DEFAULT 4096;
 `},
+
+	// 0014: a delivery that makes no job is recorded too, with the reason. The
+	// rows already here all made one.
+	{"0014_webhook_log", `
+ALTER TABLE deliveries ADD COLUMN repo    TEXT NOT NULL DEFAULT '';
+ALTER TABLE deliveries ADD COLUMN outcome TEXT NOT NULL DEFAULT 'queued';
+ALTER TABLE deliveries ADD COLUMN reason  TEXT NOT NULL DEFAULT '';
+UPDATE deliveries SET repo = COALESCE((SELECT repo FROM jobs WHERE jobs.id = deliveries.job_id), '');
+`},
 }
 
 func (s *Store) migrate() error {

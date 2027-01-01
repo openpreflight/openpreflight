@@ -24,11 +24,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   repository page or with `POST /api/v1/bindings/{id}/run`. It ignores the
   branch list and the path filter, and it takes a branch only, so a fork's
   commit cannot run this way.
+- **A log of webhook deliveries.** GitHub Apps → Webhook deliveries, or
+  `GET /api/v1/deliveries`, shows what GitHub sent and why a push did not start
+  a run. It also says when an App's deliveries fail the signature check.
 
 ### Upgrade
 
-Migrations run on first boot. `0012_binding_secrets` adds a table, and
-`0013_job_limits` adds three settings. No configuration change is needed. A
+Migrations run on first boot. `0012_binding_secrets` adds a table,
+`0013_job_limits` adds three settings, and `0014_webhook_log` adds columns to
+the deliveries table. No configuration change is needed. A
 Docker job may now have at most 4096 processes; set `job_pids_limit` to 0 to
 turn that off.
 

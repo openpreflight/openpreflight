@@ -823,7 +823,7 @@ func TestAuthenticatedPagesRender(t *testing.T) {
 		"/repos", "/repos/pick", "/repos/new",
 		"/repos/" + itoa(binding.ID),
 		"/repos/" + itoa(binding.ID) + "/edit",
-		"/jobs",
+		"/jobs", "/deliveries",
 		"/coolify?edit=" + itoa(inst.ID),
 	}
 	for _, path := range paths {

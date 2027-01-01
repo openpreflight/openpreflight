@@ -54,7 +54,8 @@ type Server struct {
 	// admin exists, so it is empty on every instance that has finished setup.
 	setupToken string
 
-	logins loginLimiter
+	logins   loginLimiter
+	rejected rejections
 }
 
 // New builds the server.
@@ -114,6 +115,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /github-apps", s.guard(s.pageGitHubApps))
 	mux.HandleFunc("GET /github-apps/new", s.guard(s.pageGitHubAppsNew))
 	mux.HandleFunc("GET /github-apps/{id}/edit", s.guard(s.pageGitHubAppsEdit))
+	mux.HandleFunc("GET /deliveries", s.guard(s.pageDeliveries))
 	mux.HandleFunc("GET /repos", s.guard(s.pageRepos))
 	mux.HandleFunc("GET /repos/pick", s.guard(s.pageReposPick))
 	mux.HandleFunc("GET /repos/new", s.guard(s.pageReposNew))
@@ -152,6 +154,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/github-apps/{id}", s.guard(s.deleteApp))
 	mux.HandleFunc("POST /api/v1/github-apps/{id}/delete", s.guard(s.deleteApp))
 
+	mux.HandleFunc("GET /api/v1/deliveries", s.guard(s.listDeliveries))
 	mux.HandleFunc("GET /api/v1/bindings", s.guard(s.listBindings))
 	mux.HandleFunc("PUT /api/v1/bindings", s.guard(s.upsertBinding))
 	mux.HandleFunc("POST /api/v1/bindings", s.guard(s.upsertBinding))

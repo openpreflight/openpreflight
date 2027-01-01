@@ -487,6 +487,50 @@ func bindingOf(m map[string]any) store.RepoBinding { return get[store.RepoBindin
 func bindingKeyOf(m map[string]any, key string) store.RepoBinding {
 	return get[store.RepoBinding](m, key)
 }
+
+// deliveryLabel is what the server did with a delivery, in a word or two.
+func deliveryLabel(outcome string) string {
+	switch outcome {
+	case store.DeliveryQueued:
+		return "Started a run"
+	case store.DeliveryDuplicate:
+		return "Already running"
+	case store.DeliveryIgnored:
+		return "Ignored"
+	case store.DeliveryPing:
+		return "Ping"
+	case store.DeliveryError:
+		return "Server error"
+	}
+	return outcome
+}
+
+func deliveryTone(outcome string) layouts.Tone {
+	switch outcome {
+	case store.DeliveryQueued, store.DeliveryPing:
+		return layouts.ToneSuccess
+	case store.DeliveryError:
+		return layouts.ToneDanger
+	}
+	return layouts.ToneNeutral
+}
+
+func rejectionTitle(r web.Rejection) string {
+	if r.Count == 1 {
+		return "1 delivery to " + r.App + " was refused"
+	}
+	return itoa(r.Count) + " deliveries to " + r.App + " were refused"
+}
+
+func appNameOf(apps []store.GitHubApp, id int64) string {
+	for _, a := range apps {
+		if a.ID == id {
+			return a.Name
+		}
+	}
+	return "removed App"
+}
+
 func secretsOf(m map[string]any) []store.BindingSecret {
 	return get[[]store.BindingSecret](m, "Secrets")
 }

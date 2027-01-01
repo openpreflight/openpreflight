@@ -585,6 +585,10 @@ func TestPruneJobsRespectsInFlight(t *testing.T) {
 	st.FinishJob(old.ID, JobSuccess, "success", "[]", "")
 	running, _ := st.EnqueueJob(JobInput{GitHubAppID: app.ID, Repo: "o/r", SHA: "new"})
 
+	if err := st.RecordDelivery(Delivery{ID: "d-old", GitHubAppID: app.ID, Outcome: DeliveryQueued, JobID: old.ID}); err != nil {
+		t.Fatal(err)
+	}
+
 	// Backdate the finished job past the retention window.
 	past := formatTime(time.Now().UTC().Add(-48 * time.Hour))
 	if _, err := st.DB().Exec(`UPDATE jobs SET created_at = ? WHERE id = ?`, past, old.ID); err != nil {
