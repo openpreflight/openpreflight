@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **A waiting job shows on GitHub as queued.** When every job slot is busy, the
+  commit now gets its Check Run right away, with the status `queued`. Before,
+  GitHub showed nothing until the job started. The job uses the same Check Run
+  when it starts, and a job cancelled while it waits completes it.
+
+### Upgrade
+
+No configuration change is needed.
+
 ## [2.5.1] - 2027-01-01
 
 ### Security

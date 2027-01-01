@@ -30,9 +30,9 @@ const pollInterval = 5 * time.Second
 // hourly is plenty.
 const pruneInterval = time.Hour
 
-// completeTimeout bounds the final Check Run PATCH. A cancelled step can take 7s
-// to die first, and both must fit in the server's 30s shutdown window.
-const completeTimeout = 20 * time.Second
+// checkTimeout bounds one Check Run call. At shutdown a cancelled step can take
+// 7s to die before the final call, and both must fit in the server's 30s window.
+const checkTimeout = 20 * time.Second
 
 // Runner is the data plane: it claims queued jobs and runs them.
 type Runner struct {
@@ -47,6 +47,13 @@ type Runner struct {
 	stopping <-chan struct{}
 	// completeWaits are the pauses between the later tries of a completion.
 	completeWaits []time.Duration
+	// checks wakes checkLoop; closing is the jobs whose Check Run it has to
+	// complete because they ended without running.
+	checks    chan struct{}
+	closingMu sync.Mutex
+	closing   []string
+	// announceMu is held while a queued Check Run is created; see announce.
+	announceMu sync.Mutex
 
 	wg      sync.WaitGroup
 	mu      sync.Mutex
@@ -65,6 +72,7 @@ func New(st *store.Store, cfg config.Config, log *slog.Logger) *Runner {
 		notify:  make(chan struct{}, 1),
 		completeWaits: []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute,
 			10 * time.Minute, 20 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour},
+		checks:  make(chan struct{}, 1),
 		running: map[string]context.CancelFunc{},
 	}
 }
@@ -90,11 +98,15 @@ func (r *Runner) Start(ctx context.Context) {
 		r.log.Info("requeued jobs interrupted by a restart", "count", n)
 	}
 	go r.pruneLoop(ctx)
+	r.wg.Add(1)
+	go r.checkLoop(ctx)
 
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 	for {
 		r.drain(ctx)
+		// What is still queued now has to wait, so it is time to say so.
+		r.wakeChecks()
 		select {
 		case <-ctx.Done():
 			r.wg.Wait()
@@ -123,15 +135,23 @@ func (r *Runner) drain(ctx context.Context) {
 		if r.Active() >= limit {
 			return
 		}
+		// Claimed and registered under one lock, so CancelJob sees a job as
+		// either queued or running and never marks a started one cancelled.
+		jobCtx, cancel := context.WithCancel(ctx)
+		r.mu.Lock()
 		job, err := r.store.ClaimNextJob()
-		if errors.Is(err, store.ErrNotFound) {
-			return
+		if err == nil {
+			r.running[job.ID] = cancel
 		}
+		r.mu.Unlock()
 		if err != nil {
-			r.log.Error("claim job", "error", err)
+			cancel()
+			if !errors.Is(err, store.ErrNotFound) {
+				r.log.Error("claim job", "error", err)
+			}
 			return
 		}
-		r.startJob(ctx, job, settings)
+		r.startJob(jobCtx, cancel, job, settings)
 	}
 }
 
@@ -146,21 +166,15 @@ func (r *Runner) Active() int {
 	return len(r.running)
 }
 
-// startJob launches one job in its own goroutine with its own timeout.
-func (r *Runner) startJob(parent context.Context, job store.Job, settings store.Settings) {
+// startJob launches one claimed job in its own goroutine. cancelJob cancels
+// parent and is what r.running holds for this job.
+func (r *Runner) startJob(parent context.Context, cancelJob context.CancelFunc, job store.Job, settings store.Settings) {
 	timeout := r.resolveTimeout(job, settings)
-	// The job outlives a cancelled parent only long enough to be marked
-	// cancelled; context.WithoutCancel would let a shutdown leave a running
-	// build orphaned, so the parent is respected.
-	ctx, cancel := context.WithCancel(parent)
-	r.mu.Lock()
-	r.running[job.ID] = cancel
-	r.mu.Unlock()
 
 	r.wg.Add(1)
 	go func() {
 		defer func() {
-			cancel()
+			cancelJob()
 			r.mu.Lock()
 			delete(r.running, job.ID)
 			r.mu.Unlock()
@@ -168,7 +182,7 @@ func (r *Runner) startJob(parent context.Context, job store.Job, settings store.
 			r.Notify()
 			r.wg.Done()
 		}()
-		if err := r.runJob(ctx, job, settings, timeout); err != nil {
+		if err := r.runJob(parent, job, settings, timeout); err != nil {
 			r.log.Error("job failed", "job", job.ID, "repo", job.Repo, "error", err)
 		}
 	}()
@@ -191,9 +205,8 @@ func (r *Runner) resolveTimeout(job store.Job, settings store.Settings) time.Dur
 // CancelJob stops a running job and marks it cancelled if it is only queued.
 func (r *Runner) CancelJob(id string) bool {
 	r.mu.Lock()
-	cancel, ok := r.running[id]
-	r.mu.Unlock()
-	if ok {
+	defer r.mu.Unlock()
+	if cancel, ok := r.running[id]; ok {
 		cancel()
 		return true
 	}
@@ -205,6 +218,7 @@ func (r *Runner) CancelJob(id string) bool {
 		r.log.Error("cancel queued job", "job", id, "error", err)
 		return false
 	}
+	r.closeCheck(id)
 	return true
 }
 
@@ -218,6 +232,7 @@ func (r *Runner) runJob(parent context.Context, job store.Job, settings store.Se
 	w, err := logs.Create(r.cfg.LogDir(), job.ID, settings.MaxLogBytes)
 	if err != nil {
 		r.fail(job, nil, "", fmt.Sprintf("could not open log file: %v", err))
+		r.closeCheck(job.ID)
 		return err
 	}
 	defer func() {
@@ -243,12 +258,22 @@ func (r *Runner) runJob(parent context.Context, job store.Job, settings store.Se
 		return err
 	}
 
-	checkName := job.CheckName
-	if checkName == "" {
-		checkName = firstNonEmpty(app.CheckName, settings.DefaultCheckName, "openpreflight")
+	// The job may have been announced while it waited. Taking announceMu waits
+	// out a create in progress; none can begin now that the job is claimed.
+	r.announceMu.Lock()
+	current, err := r.store.Job(job.ID)
+	r.announceMu.Unlock()
+	if err != nil {
+		msg := fmt.Sprintf("could not read the job: %v", err)
+		w.Printf("%s\n", msg)
+		r.fail(job, nil, "", msg)
+		return err
 	}
+	job = current
+
+	name := checkName(job, app, settings)
 	// Persist the resolved name so the Jobs API matches what GitHub shows.
-	if err := r.store.SetJobCheckName(job.ID, checkName); err != nil {
+	if err := r.store.SetJobCheckName(job.ID, name); err != nil {
 		r.log.Error("record check name", "job", job.ID, "error", err)
 	}
 	detailsURL := r.detailsURL(settings, job.ID)
@@ -256,19 +281,21 @@ func (r *Runner) runJob(parent context.Context, job store.Job, settings store.Se
 	// The Check Run goes up before any git work so a slow clone still shows a
 	// running check on the commit rather than nothing at all.
 	//
-	// A job requeued after a crash or a redeploy already has a Check Run id, and
-	// it must be reused: creating a second one leaves the first in_progress
-	// forever, and a required check on that commit never resolves. This is the
-	// invariant "one repository + commit + pipeline = one logical Check Run",
-	// and it has to survive SIGKILL to mean anything.
+	// A job that waited for a slot, or was requeued after a crash, already has a
+	// Check Run id, and it must be reused: creating a second one leaves the first
+	// unfinished forever, and a required check on that commit never resolves.
+	// This is the invariant "one repository + commit + pipeline = one logical
+	// Check Run", and it has to survive SIGKILL to mean anything.
 	checkRunID := job.CheckRunID
 	if checkRunID != 0 {
-		err := client.ReopenCheckRun(ctx, job.InstallationID, githubapp.ReopenCheckRunInput{
+		openCtx, cancel := checkContext(ctx)
+		err := client.ReopenCheckRun(openCtx, job.InstallationID, githubapp.ReopenCheckRunInput{
 			Repo:       job.Repo,
 			CheckRunID: checkRunID,
 			DetailsURL: detailsURL,
-			Output:     &githubapp.CheckOutput{Title: "Running", Summary: "Restarted after an interruption; re-running the pipeline…"},
+			Output:     &githubapp.CheckOutput{Title: "Running", Summary: "Starting pipeline…"},
 		})
+		cancel()
 		if err != nil {
 			// The run may have been deleted, or the App reinstalled. Falling
 			// back to create is exactly what this code did before, so the worst
@@ -278,18 +305,20 @@ func (r *Runner) runJob(parent context.Context, job store.Job, settings store.Se
 			w.Printf("could not reopen check run %d (%v); creating a new one\n", checkRunID, err)
 			checkRunID = 0
 		} else {
-			w.Printf("reusing check run %d (%s) after an interruption\n\n", checkRunID, checkName)
+			w.Printf("reusing check run %d (%s)\n\n", checkRunID, name)
 		}
 	}
 	if checkRunID == 0 {
-		run, err := client.CreateCheckRun(ctx, job.InstallationID, githubapp.CreateCheckRunInput{
+		openCtx, cancel := checkContext(ctx)
+		run, err := client.CreateCheckRun(openCtx, job.InstallationID, githubapp.CreateCheckRunInput{
 			Repo:       job.Repo,
-			Name:       checkName,
+			Name:       name,
 			HeadSHA:    job.SHA,
 			DetailsURL: detailsURL,
 			Status:     "in_progress",
 			Output:     &githubapp.CheckOutput{Title: "Running", Summary: "Starting pipeline…"},
 		})
+		cancel()
 		if err != nil {
 			msg := fmt.Sprintf("could not create the Check Run: %v", err)
 			w.Printf("%s\n", msg)
@@ -300,7 +329,7 @@ func (r *Runner) runJob(parent context.Context, job store.Job, settings store.Se
 		if err := r.store.SetJobCheckRun(job.ID, checkRunID); err != nil {
 			r.log.Error("record check run id", "job", job.ID, "error", err)
 		}
-		w.Printf("check run %d (%s)\n\n", checkRunID, checkName)
+		w.Printf("check run %d (%s)\n\n", checkRunID, name)
 	}
 
 	complete := func(conclusion string, results []executor.Result, note string) {
@@ -312,10 +341,7 @@ func (r *Runner) runJob(parent context.Context, job store.Job, settings store.Se
 		if body != "" {
 			out.Text = "```\n" + body + "\n```"
 		}
-		// Detached from ctx, which is already done when the job timed out, was
-		// cancelled or the server is shutting down. Those are the cases where a
-		// PATCH that never leaves would hang a required check in_progress.
-		patchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), completeTimeout)
+		patchCtx, cancel := checkContext(ctx)
 		defer cancel()
 		in := githubapp.CompleteCheckRunInput{
 			Repo:       job.Repo,
@@ -666,7 +692,7 @@ func (r *Runner) completeLater(client *githubapp.Client, job store.Job, in githu
 				last = true
 			case <-time.After(wait):
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), completeTimeout)
+			ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
 			err := client.CompleteCheckRun(ctx, job.InstallationID, in)
 			cancel()
 			if err == nil {

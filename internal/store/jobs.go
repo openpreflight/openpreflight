@@ -222,6 +222,25 @@ func (s *Store) ListInFlight() ([]Job, error) {
 	return out, rows.Err()
 }
 
+// ListUnannounced returns queued jobs with no Check Run yet, oldest first.
+func (s *Store) ListUnannounced() ([]Job, error) {
+	rows, err := s.db.Query(`SELECT `+jobCols+` FROM jobs
+		WHERE status = ? AND check_run_id = 0 ORDER BY created_at`, JobQueued)
+	if err != nil {
+		return nil, fmt.Errorf("store: list unannounced: %w", err)
+	}
+	defer rows.Close()
+	var out []Job
+	for rows.Next() {
+		j, err := scanJob(rows)
+		if err != nil {
+			return nil, fmt.Errorf("store: scan unannounced: %w", err)
+		}
+		out = append(out, j)
+	}
+	return out, rows.Err()
+}
+
 // ClaimNextJob marks the oldest queued job in_progress and returns it. The
 // single-writer connection makes the select-then-update atomic enough.
 func (s *Store) ClaimNextJob() (Job, error) {
