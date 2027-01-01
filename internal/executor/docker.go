@@ -20,10 +20,37 @@ import (
 type Docker struct {
 	Host  string
 	Image string
+	// Limits is what the container may use.
+	Limits Limits
 	// Bin is the docker CLI. Empty means "docker". Tests inject a fake.
 	Bin string
 	// ProbeTimeout bounds Available. Empty means defaultProbeTimeout.
 	ProbeTimeout time.Duration
+}
+
+// Limits caps one container. Zero means no limit.
+type Limits struct {
+	MemoryMB int
+	CPUs     float64
+	Pids     int
+}
+
+func (l Limits) args() []string {
+	var out []string
+	if l.MemoryMB > 0 {
+		// The same value for both turns swap off. With --memory alone docker
+		// allows as much swap again, and the host grinds instead of the job
+		// failing.
+		m := strconv.Itoa(l.MemoryMB) + "m"
+		out = append(out, "--memory", m, "--memory-swap", m)
+	}
+	if l.CPUs > 0 {
+		out = append(out, "--cpus", strconv.FormatFloat(l.CPUs, 'f', -1, 64))
+	}
+	if l.Pids > 0 {
+		out = append(out, "--pids-limit", strconv.Itoa(l.Pids))
+	}
+	return out
 }
 
 // defaultProbeTimeout bounds `docker info`. It is deliberately generous: the
@@ -121,6 +148,7 @@ func (d Docker) Run(ctx context.Context, step Step, out io.Writer) Result {
 		"--env", "CI=true",
 		"--env", "CONTINUOUS_INTEGRATION=true",
 	}
+	args = append(args, d.Limits.args()...)
 	for _, kv := range step.Env {
 		key, val, ok := strings.Cut(kv, "=")
 		if !ok || key == "" {

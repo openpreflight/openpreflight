@@ -230,6 +230,16 @@ CREATE TABLE binding_secrets (
 	UNIQUE (binding_id, name)
 );
 `},
+
+	// 0013: what one Docker job may use. 0 is no limit, which is what every
+	// install had, so memory and CPU stay off until the operator picks a number
+	// that fits the server. The process limit is on: 4096 is far above a real
+	// build and stops a fork bomb.
+	{"0013_job_limits", `
+ALTER TABLE settings ADD COLUMN job_memory_mb INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE settings ADD COLUMN job_cpus REAL NOT NULL DEFAULT 0;
+ALTER TABLE settings ADD COLUMN job_pids_limit INTEGER NOT NULL DEFAULT 4096;
+`},
 }
 
 func (s *Store) migrate() error {

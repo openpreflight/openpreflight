@@ -232,3 +232,23 @@ func TestDockerRunKeepsSecretsOffTheCommandLine(t *testing.T) {
 		t.Fatalf("docker's environment has %q", env)
 	}
 }
+
+func TestDockerRunAppliesLimits(t *testing.T) {
+	bin := writeFakeDocker(t, `echo "$*"`)
+	run := func(l Limits) string {
+		var out strings.Builder
+		Docker{Bin: bin, Image: "node:24", Limits: l}.Run(context.Background(), Step{
+			Name: "test", Command: "true", Dir: t.TempDir(),
+		}, &out)
+		return out.String()
+	}
+	got := run(Limits{MemoryMB: 2048, CPUs: 1.5, Pids: 512})
+	if want := "--memory 2048m --memory-swap 2048m --cpus 1.5 --pids-limit 512 "; !strings.Contains(got, want) {
+		t.Fatalf("argv %q does not have %q", got, want)
+	}
+	for _, flag := range []string{"--memory", "--cpus", "--pids-limit"} {
+		if got := run(Limits{}); strings.Contains(got, flag) {
+			t.Errorf("no limit should mean no %s: %q", flag, got)
+		}
+	}
+}

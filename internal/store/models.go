@@ -17,6 +17,11 @@ type Settings struct {
 	LogRetentionDays      int    `json:"log_retention_days"`
 	SkipForkPRs           bool   `json:"skip_fork_prs"`
 	DefaultRuntime        string `json:"default_runtime"`
+	// What one Docker job may use; 0 is no limit. A job that runs as a process
+	// on the host has no limits.
+	JobMemoryMB  int     `json:"job_memory_mb"`
+	JobCPUs      float64 `json:"job_cpus"`
+	JobPidsLimit int     `json:"job_pids_limit"`
 }
 
 // User is a configurator admin. v1 has exactly one.

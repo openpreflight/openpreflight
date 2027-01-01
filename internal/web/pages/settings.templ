@@ -1,6 +1,8 @@
 package pages
 
 import (
+	"strconv"
+
 	"github.com/openpreflight/openpreflight/internal/web"
 	"github.com/openpreflight/openpreflight/internal/web/components/button"
 	"github.com/openpreflight/openpreflight/internal/web/components/input"
@@ -99,6 +101,21 @@ templ settingsRunner(p web.Page) {
 		}
 		@fieldRow("default_runtime", "Default Docker runtime", dockerHint(dockerOK, dockerHost)) {
 			@input.Input(input.Props{ID: "default_runtime", Name: "default_runtime", Type: "text", Class: "font-mono", Value: settings.DefaultRuntime, Placeholder: "node:24", Attributes: noAutofill})
+		}
+		@fieldRow("job_memory_mb", "Memory per Docker job", "A job that uses more is killed. 0 is no limit. Leave some of the server's memory for the server itself.") {
+			@unitInput("MiB") {
+				@input.Input(input.Props{ID: "job_memory_mb", Name: "job_memory_mb", Type: "number", Class: "w-32", Value: itoa(settings.JobMemoryMB), Attributes: templ.Attributes{"min": "0", "inputmode": "numeric"}})
+			}
+		}
+		@fieldRow("job_cpus", "CPUs per Docker job", "Fractions work, such as 1.5. 0 is no limit. Docker refuses more than the host has.") {
+			@unitInput("CPUs") {
+				@input.Input(input.Props{ID: "job_cpus", Name: "job_cpus", Type: "number", Class: "w-32", Value: strconv.FormatFloat(settings.JobCPUs, 'f', -1, 64), Attributes: templ.Attributes{"min": "0", "step": "any", "inputmode": "decimal"}})
+			}
+		}
+		@fieldRow("job_pids_limit", "Processes per Docker job", "Stops a runaway build from filling the process table. 0 is no limit.") {
+			@unitInput("processes") {
+				@input.Input(input.Props{ID: "job_pids_limit", Name: "job_pids_limit", Type: "number", Class: "w-32", Value: itoa(settings.JobPidsLimit), Attributes: templ.Attributes{"min": "0", "inputmode": "numeric"}})
+			}
 		}
 		@switchRow("skip_fork_prs", "skip_fork_prs", "Skip fork pull requests", "Leave on unless Docker is working and a default runtime is set. Fork jobs always run in Docker.", settings.SkipForkPRs, false)
 	}

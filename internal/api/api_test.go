@@ -1634,3 +1634,41 @@ func TestSecretFormKeepsUnixLineEnds(t *testing.T) {
 		t.Fatalf("stored %+v, err %v", got, err)
 	}
 }
+
+func TestSettingsJobLimits(t *testing.T) {
+	ts := newTestServer(t)
+	token := ts.login(t)
+	patch := func(body string, want int) {
+		t.Helper()
+		if rec := ts.authed(t, token, http.MethodPatch, "/api/v1/settings", body); rec.Code != want {
+			t.Fatalf("%s: %d %s", body, rec.Code, rec.Body.String())
+		}
+	}
+	limits := func() (int, float64, int) {
+		t.Helper()
+		s, err := ts.store.Settings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.JobMemoryMB, s.JobCPUs, s.JobPidsLimit
+	}
+	if m, c, p := limits(); m != 0 || c != 0 || p != 4096 {
+		t.Fatalf("defaults: %d %v %d", m, c, p)
+	}
+	patch(`{"job_memory_mb":2048,"job_cpus":1.5,"job_pids_limit":512}`, http.StatusOK)
+	// Another section's save, and every refused value, must leave them alone.
+	patch(`{"log_retention_days":30}`, http.StatusOK)
+	for _, bad := range []string{
+		`{"job_memory_mb":8}`, `{"job_memory_mb":-1}`, `{"job_cpus":-1}`, `{"job_cpus":"NaN"}`,
+		`{"job_cpus":"two"}`, `{"job_pids_limit":1}`,
+	} {
+		patch(bad, http.StatusBadRequest)
+	}
+	if m, c, p := limits(); m != 2048 || c != 1.5 || p != 512 {
+		t.Fatalf("limits: %d %v %d", m, c, p)
+	}
+	patch(`{"job_memory_mb":0,"job_cpus":0,"job_pids_limit":0}`, http.StatusOK)
+	if m, c, p := limits(); m != 0 || c != 0 || p != 0 {
+		t.Fatalf("0 should turn a limit off: %d %v %d", m, c, p)
+	}
+}

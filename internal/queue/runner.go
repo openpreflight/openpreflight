@@ -34,6 +34,10 @@ const pruneInterval = time.Hour
 // 7s to die before the final call, and both must fit in the server's 30s window.
 const checkTimeout = 20 * time.Second
 
+// exitKilled is 128 + SIGKILL: what a container exits with when the kernel ends
+// it for going over its memory limit.
+const exitKilled = 137
+
 // Runner is the data plane: it claims queued jobs and runs them.
 type Runner struct {
 	store   *store.Store
@@ -582,7 +586,9 @@ func (r *Runner) runJob(parent context.Context, job store.Job, settings store.Se
 			complete("failure", nil, err.Error())
 			return err
 		}
-		d := executor.Docker{Host: r.cfg.DockerHost, Image: image}
+		d := executor.Docker{Host: r.cfg.DockerHost, Image: image, Limits: executor.Limits{
+			MemoryMB: settings.JobMemoryMB, CPUs: settings.JobCPUs, Pids: settings.JobPidsLimit,
+		}}
 		if !d.Available(ctx) {
 			msg := fmt.Sprintf("runtime %q needs Docker, but the engine is not reachable (set CI_DOCKER_HOST or mount docker.sock)", image)
 			w.Printf("%s\n", msg)
@@ -653,6 +659,10 @@ func (r *Runner) runJob(parent context.Context, job store.Job, settings store.Se
 		}, w)
 		results = append(results, res)
 		w.Printf("\n--- %s: %s in %s ---\n", step.Name, outcome(res), res.Duration.Round(time.Millisecond))
+		if image != "" && settings.JobMemoryMB > 0 && res.ExitCode == exitKilled {
+			w.Printf("the step was killed, most likely for using more than the %d MiB a job may use (job_memory_mb)\n",
+				settings.JobMemoryMB)
+		}
 		if !res.OK() {
 			failed = true
 			continue

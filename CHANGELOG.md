@@ -17,11 +17,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   every step. Values are encrypted in the database, cannot be read back, show
   as `***` in the log and on GitHub, and are never given to a fork pull
   request.
+- **Limits for a Docker job.** Settings → Runner sets how much memory, CPU and
+  how many processes one job may use, so a bad build cannot take the server
+  down. Memory and CPU are off until you set them.
 
 ### Upgrade
 
-Migrations run on first boot. `0012_binding_secrets` adds a table. No
-configuration change is needed.
+Migrations run on first boot. `0012_binding_secrets` adds a table, and
+`0013_job_limits` adds three settings. No configuration change is needed. A
+Docker job may now have at most 4096 processes; set `job_pids_limit` to 0 to
+turn that off.
 
 ## [2.5.1] - 2027-01-01
 
