@@ -1,6 +1,9 @@
 package pages
 
-import "github.com/openpreflight/openpreflight/internal/web/components/icon"
+import (
+	"github.com/openpreflight/openpreflight/internal/web/components/icon"
+	selectcomp "github.com/openpreflight/openpreflight/internal/web/components/select"
+)
 
 // fieldRow is one setting: label and explanation on the left, the control on
 // the right. On a phone the two stack.
@@ -59,4 +62,20 @@ templ unitInput(unit string) {
 		{ children... }
 		<span class="text-muted-foreground text-xs">{ unit }</span>
 	</div>
+}
+
+// choice is a select over a fixed list of value and label pairs.
+templ choice(id, name, value string, options [][2]string) {
+	@selectcomp.Select(selectcomp.Props{ID: id + "-list", Name: name, DefaultValue: value}) {
+		@selectcomp.Trigger(selectcomp.TriggerProps{ID: id, Class: "w-48"}) {
+			@selectcomp.Value()
+		}
+		@selectcomp.Content(selectcomp.ContentProps{DisableAlignItemWithTrigger: true, Align: selectcomp.AlignStart}) {
+			for _, o := range options {
+				@selectcomp.Item(selectcomp.ItemProps{Value: o[0]}) {
+					{ o[1] }
+				}
+			}
+		}
+	}
 }

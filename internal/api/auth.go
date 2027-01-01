@@ -248,6 +248,6 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, user sto
 		s.fail(w, r, err)
 		return
 	}
-	s.reply(w, r, http.StatusOK, map[string]string{"status": "password updated; other sessions signed out"},
-		"/settings/admin", "Password updated. Every other signed-in session was signed out.", "ok")
+	s.reply(w, r, http.StatusOK, map[string]string{"status": "password updated; other sessions signed out, API tokens revoked"},
+		"/settings/admin", "Password updated. Every other session is signed out and every API token is revoked.", "ok")
 }

@@ -254,6 +254,20 @@ UPDATE deliveries SET repo = COALESCE((SELECT repo FROM jobs WHERE jobs.id = del
 	{"0015_failure_webhook", `
 ALTER TABLE settings ADD COLUMN failure_webhook_enc TEXT NOT NULL DEFAULT '';
 `},
+
+	// 0016: tokens for scripts. token_hash is a SHA-256, like a session's.
+	{"0016_api_tokens", `
+CREATE TABLE api_tokens (
+	id           INTEGER PRIMARY KEY AUTOINCREMENT,
+	user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	name         TEXT    NOT NULL,
+	token_hash   TEXT    NOT NULL UNIQUE,
+	read_only    INTEGER NOT NULL DEFAULT 1,
+	created_at   TEXT    NOT NULL,
+	expires_at   TEXT,
+	last_used_at TEXT
+);
+`},
 }
 
 func (s *Store) migrate() error {

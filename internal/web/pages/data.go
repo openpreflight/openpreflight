@@ -515,6 +515,30 @@ func deliveryTone(outcome string) layouts.Tone {
 	return layouts.ToneNeutral
 }
 
+func tokenAccess(t store.APIToken) string {
+	if t.ReadOnly {
+		return "Read only"
+	}
+	return "Full access"
+}
+
+func tokenExpiry(t store.APIToken) string {
+	switch {
+	case t.ExpiresAt == nil:
+		return "does not expire"
+	case t.Expired():
+		return "expired " + t.ExpiresAt.Format("2 Jan 2006")
+	}
+	return "expires " + t.ExpiresAt.Format("2 Jan 2006")
+}
+
+func tokenLastUsed(t store.APIToken) string {
+	if t.LastUsedAt == nil {
+		return "never used"
+	}
+	return "last used " + web.Ago(*t.LastUsedAt)
+}
+
 func webhookFieldLabel(host string) string {
 	if host == "" {
 		return "Failure webhook"

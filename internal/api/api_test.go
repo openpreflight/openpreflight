@@ -817,7 +817,7 @@ func TestAuthenticatedPagesRender(t *testing.T) {
 	}
 
 	paths := []string{
-		"/", "/settings", "/settings/runner", "/settings/logs", "/settings/notifications", "/settings/admin",
+		"/", "/settings", "/settings/runner", "/settings/logs", "/settings/notifications", "/settings/tokens", "/settings/admin",
 		"/coolify", "/github-apps", "/github-apps/new",
 		"/github-apps/" + itoa(ts.app.ID) + "/edit",
 		"/repos", "/repos/pick", "/repos/new",
