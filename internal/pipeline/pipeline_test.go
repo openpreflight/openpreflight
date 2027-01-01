@@ -390,3 +390,46 @@ func TestAmbiguousProjectWarnsAndKeepsNode(t *testing.T) {
 		t.Fatalf("warnings: %+v", plan.Warnings)
 	}
 }
+
+// A file may raise the timeout, but not a file from a fork: that would let a
+// stranger hold a job slot for as long as they like.
+func TestForkCannotRaiseTheTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		file string
+		fork bool
+		want time.Duration
+	}{
+		{"1h", false, time.Hour},
+		{"1h", true, 15 * time.Minute},
+		{"5m", true, 5 * time.Minute},
+	} {
+		dir := t.TempDir()
+		writeFile(t, dir, ".ci.yml", "test: make\ntimeout: "+tc.file+"\n")
+		plan, err := Resolve(dir, Inputs{DefaultTimeout: 15 * time.Minute, IsFork: tc.fork})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan.Timeout != tc.want {
+			t.Errorf("file %s, fork %v: timeout %s, want %s", tc.file, tc.fork, plan.Timeout, tc.want)
+		}
+	}
+}
+
+// `tests:` for `test:` is valid YAML, so without a warning the file is ignored
+// and the check goes green on guessed commands.
+func TestUnknownKeysWarn(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "go.mod", "module x\n")
+	writeFile(t, dir, ".ci.yml", "tests: ./run.sh\nx-notes: mine\nenv:\n  A: b\n")
+	plan, err := Resolve(dir, Inputs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(plan.FileWarning, "ignores: env, tests.") || len(plan.Warnings) != 1 {
+		t.Fatalf("file warning %q, warnings %q", plan.FileWarning, plan.Warnings)
+	}
+	writeFile(t, dir, ".ci.yml", "runtime: a\ninstall: b\ntest: c\nbuild: d\ntimeout: 1m\n")
+	if plan, err = Resolve(dir, Inputs{}); err != nil || len(plan.Warnings) != 0 {
+		t.Fatalf("every known key: err %v, warnings %q", err, plan.Warnings)
+	}
+}

@@ -260,6 +260,12 @@ type statusRecorder struct {
 	wrote  bool
 }
 
+// Flush passes the log stream's flushes on. Without it a live log reaches the
+// browser only when 4 KB has built up or the job ends.
+func (r *statusRecorder) Flush() {
+	_ = http.NewResponseController(r.ResponseWriter).Flush()
+}
+
 func (r *statusRecorder) WriteHeader(code int) {
 	if !r.wrote {
 		r.status = code

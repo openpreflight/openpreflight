@@ -30,6 +30,10 @@ const pollInterval = 5 * time.Second
 // hourly is plenty.
 const pruneInterval = time.Hour
 
+// completeTimeout bounds the final Check Run PATCH. A cancelled step can take 7s
+// to die first, and both must fit in the server's 30s shutdown window.
+const completeTimeout = 20 * time.Second
+
 // Runner is the data plane: it claims queued jobs and runs them.
 type Runner struct {
 	store   *store.Store
@@ -39,6 +43,10 @@ type Runner struct {
 	log     *slog.Logger
 
 	notify chan struct{}
+	// stopping is closed when the server shuts down. Start sets it.
+	stopping <-chan struct{}
+	// completeWaits are the pauses between the later tries of a completion.
+	completeWaits []time.Duration
 
 	wg      sync.WaitGroup
 	mu      sync.Mutex
@@ -55,6 +63,8 @@ func New(st *store.Store, cfg config.Config, log *slog.Logger) *Runner {
 		clients: newClientCache(),
 		log:     log,
 		notify:  make(chan struct{}, 1),
+		completeWaits: []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute,
+			10 * time.Minute, 20 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour},
 		running: map[string]context.CancelFunc{},
 	}
 }
@@ -73,6 +83,7 @@ func (r *Runner) DropClient(appID int64) { r.clients.Drop(appID) }
 // Start runs the claim loop until ctx is done. A job interrupted by a restart is
 // requeued first: Coolify redeploys restart the container mid-job.
 func (r *Runner) Start(ctx context.Context) {
+	r.stopping = ctx.Done()
 	if n, err := r.store.RequeueStaleJobs(); err != nil {
 		r.log.Error("requeue interrupted jobs", "error", err)
 	} else if n > 0 {
@@ -141,7 +152,7 @@ func (r *Runner) startJob(parent context.Context, job store.Job, settings store.
 	// The job outlives a cancelled parent only long enough to be marked
 	// cancelled; context.WithoutCancel would let a shutdown leave a running
 	// build orphaned, so the parent is respected.
-	ctx, cancel := context.WithTimeout(parent, timeout)
+	ctx, cancel := context.WithCancel(parent)
 	r.mu.Lock()
 	r.running[job.ID] = cancel
 	r.mu.Unlock()
@@ -197,8 +208,13 @@ func (r *Runner) CancelJob(id string) bool {
 	return true
 }
 
-// runJob is the whole data plane for one job.
-func (r *Runner) runJob(ctx context.Context, job store.Job, settings store.Settings, timeout time.Duration) error {
+// runJob is the whole data plane for one job. parent ends when the job is
+// cancelled or the server stops; the timeout is added here, because the pipeline
+// file can change it.
+func (r *Runner) runJob(parent context.Context, job store.Job, settings store.Settings, timeout time.Duration) error {
+	ctx, cancelTimeout := context.WithTimeout(parent, timeout)
+	defer cancelTimeout()
+
 	w, err := logs.Create(r.cfg.LogDir(), job.ID, settings.MaxLogBytes)
 	if err != nil {
 		r.fail(job, nil, "", fmt.Sprintf("could not open log file: %v", err))
@@ -296,18 +312,36 @@ func (r *Runner) runJob(ctx context.Context, job store.Job, settings store.Setti
 		if body != "" {
 			out.Text = "```\n" + body + "\n```"
 		}
-		if err := client.CompleteCheckRun(ctx, job.InstallationID, githubapp.CompleteCheckRunInput{
+		// Detached from ctx, which is already done when the job timed out, was
+		// cancelled or the server is shutting down. Those are the cases where a
+		// PATCH that never leaves would hang a required check in_progress.
+		patchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), completeTimeout)
+		defer cancel()
+		in := githubapp.CompleteCheckRunInput{
 			Repo:       job.Repo,
 			CheckRunID: checkRunID,
 			Conclusion: conclusion,
 			DetailsURL: detailsURL,
 			Output:     &out,
-		}); err != nil {
+		}
+		if err := client.CompleteCheckRun(patchCtx, job.InstallationID, in); err != nil {
 			// The build result is already in the database and the log; a failed
 			// PATCH must not be reported as a build failure.
 			r.log.Error("complete check run", "job", job.ID, "error", err)
 			w.Printf("\nwarning: could not update the Check Run: %v\n", err)
+			if githubapp.Retryable(err) {
+				w.Printf("the server tries again in the background\n")
+				r.completeLater(client, job, in)
+			}
 		}
+	}
+
+	// Checked here and not when it was requeued, so its Check Run completes.
+	if job.Error == store.InterruptedTooOften {
+		w.Printf("%s\n", job.Error)
+		r.fail(job, nil, "", job.Error)
+		complete("failure", nil, job.Error)
+		return nil
 	}
 
 	// The webhook decided this job cannot run — a fork PR under the current
@@ -333,7 +367,7 @@ func (r *Runner) runJob(ctx context.Context, job store.Job, settings store.Setti
 	}
 
 	var token string
-	var filterNote string
+	var checkNote string
 	if strings.TrimSpace(binding.Paths) != "" {
 		var err error
 		token, err = client.InstallationToken(ctx, job.InstallationID)
@@ -364,7 +398,7 @@ func (r *Runner) runJob(ctx context.Context, job store.Job, settings store.Setti
 			if ferr != nil {
 				why = "the changed-file lookup failed"
 			}
-			filterNote = fmt.Sprintf(
+			checkNote = fmt.Sprintf(
 				"Path filter could not be evaluated (%s); the pipeline was executed.", why)
 			w.Printf("path filter: fail-open (%s); running the job\n", why)
 			w.Printf("  filter: %s\n\n", binding.Paths)
@@ -378,7 +412,7 @@ func (r *Runner) runJob(ctx context.Context, job store.Job, settings store.Setti
 			// this run?" is as common a question as "why did it not?".
 			w.Printf("%s\n", diag)
 			if !allowed {
-				filterNote = diag
+				checkNote = diag
 				if err := r.store.FinishJobWithSkipReason(
 					job.ID, store.JobSkipped, "skipped", "[]", "", store.SkipReasonPathFilter); err != nil {
 					r.log.Error("finish path-filter skip", "job", job.ID, "error", err)
@@ -495,9 +529,25 @@ func (r *Runner) runJob(ctx context.Context, job store.Job, settings store.Setti
 	for _, warning := range plan.Warnings {
 		w.Printf("warning: %s\n", warning)
 	}
+	if plan.FileWarning != "" {
+		checkNote = strings.TrimSpace(checkNote + "\n\n**Warning:** " + plan.FileWarning)
+	}
 	// plan.Runtime already includes the fork fallback to settings.default_runtime,
 	// applied inside Resolve so that it carries an origin like every other value.
 	image := strings.TrimSpace(plan.Runtime)
+	// The webhook and Re-run refuse a fork with no image to run in, but
+	// default_runtime can be cleared while the job is queued. Fork code never
+	// runs as a process on this host (ADR 004), so this is checked here too.
+	if job.IsFork && image == "" {
+		msg := skipExplanation(store.SkipReasonForkNoRuntime)
+		w.Printf("%s\n", msg)
+		if err := r.store.FinishJobWithSkipReason(
+			job.ID, store.JobSkipped, "skipped", "[]", "", store.SkipReasonForkNoRuntime); err != nil {
+			r.log.Error("finish fork skip", "job", job.ID, "error", err)
+		}
+		complete("skipped", nil, msg)
+		return nil
+	}
 	exec := r.exec
 	if image != "" {
 		if err := executor.ValidImage(image); err != nil {
@@ -531,18 +581,13 @@ func (r *Runner) runJob(ctx context.Context, job store.Job, settings store.Setti
 	if err := r.store.SetJobPlan(job.ID, image, plan.Source, string(origins)); err != nil {
 		r.log.Error("record job plan", "job", job.ID, "error", err)
 	}
-	// A pipeline file may set its own timeout, which the outer context does not
-	// know about. Tighten (or extend) here.
-	stepCtx := ctx
+	// A pipeline file may set its own timeout, shorter or longer. It starts now
+	// and comes from parent: a context made from ctx would still end at the old
+	// deadline.
 	if plan.Timeout > 0 && plan.Timeout != timeout {
 		var cancel context.CancelFunc
-		stepCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), plan.Timeout)
+		ctx, cancel = context.WithTimeout(parent, plan.Timeout)
 		defer cancel()
-		// Keep honouring shutdown/cancellation of the outer context.
-		go func() {
-			<-ctx.Done()
-			cancel()
-		}()
 		w.Printf("timeout from %s: %s\n", plan.Source, plan.Timeout)
 	}
 	w.Printf("\n")
@@ -564,7 +609,7 @@ func (r *Runner) runJob(ctx context.Context, job store.Job, settings store.Setti
 			continue
 		}
 		w.Printf("\n--- %s ---\n$ %s\n", step.Name, step.Command)
-		res := exec.Run(stepCtx, executor.Step{
+		res := exec.Run(ctx, executor.Step{
 			Name:    step.Name,
 			Command: step.Command,
 			Dir:     ws.Repo,
@@ -592,9 +637,9 @@ func (r *Runner) runJob(ctx context.Context, job store.Job, settings store.Setti
 	switch {
 	case ctx.Err() != nil || anyTimedOut(results):
 		r.finishCancelled(job, results, firstNonNilErr(ctx.Err(), errors.New("timed out")))
-		complete(conclusionForResults(ctx, results), results, filterNote)
+		complete(conclusionForResults(ctx, results), results, checkNote)
 	case failed:
-		note := filterNote
+		note := checkNote
 		if workspaceErr != nil {
 			note = workspaceErr.Error()
 		}
@@ -602,9 +647,39 @@ func (r *Runner) runJob(ctx context.Context, job store.Job, settings store.Setti
 		complete("failure", results, note)
 	default:
 		r.store.FinishJob(job.ID, store.JobSuccess, "success", string(stepsJSON), "")
-		complete("success", results, filterNote)
+		complete("success", results, checkNote)
 	}
 	return nil
+}
+
+// completeLater keeps trying to report a result that GitHub did not take, for
+// about four hours. Without it a required check stays in progress forever. It
+// does not hold the job's slot. A shutdown gets one last try.
+func (r *Runner) completeLater(client *githubapp.Client, job store.Job, in githubapp.CompleteCheckRunInput) {
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		for _, wait := range r.completeWaits {
+			last := false
+			select {
+			case <-r.stopping:
+				last = true
+			case <-time.After(wait):
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), completeTimeout)
+			err := client.CompleteCheckRun(ctx, job.InstallationID, in)
+			cancel()
+			if err == nil {
+				r.log.Info("completed the check run on a later try", "job", job.ID)
+				return
+			}
+			if last || !githubapp.Retryable(err) {
+				r.log.Error("gave up on the check run", "job", job.ID, "error", err)
+				return
+			}
+		}
+		r.log.Error("gave up on the check run: GitHub did not take it for hours", "job", job.ID)
+	}()
 }
 
 // fail records a terminal error that is ours, not the build's.

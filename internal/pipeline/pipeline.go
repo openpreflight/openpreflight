@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,6 +29,28 @@ type Spec struct {
 	Test    string `yaml:"test"`
 	Build   string `yaml:"build"`
 	Timeout string `yaml:"timeout"`
+
+	// Unknown are the keys in the file that mean nothing here.
+	Unknown []string `yaml:"-"`
+}
+
+var specKeys = []string{"runtime", "install", "test", "build", "timeout"}
+
+// unknownKeys returns the top-level keys that are not in Spec. Keys that start
+// with "x-" are left to the repository, the way Compose does it.
+func unknownKeys(raw []byte) []string {
+	var keys map[string]yaml.Node
+	if yaml.Unmarshal(raw, &keys) != nil {
+		return nil
+	}
+	var out []string
+	for k := range keys {
+		if !slices.Contains(specKeys, k) && !strings.HasPrefix(k, "x-") {
+			out = append(out, k)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // Step is one named command in the plan.
@@ -76,6 +99,10 @@ type Plan struct {
 	// ambiguous project layout, most often. They never stop a run; the resolve
 	// endpoint surfaces them so an operator can see them before one happens.
 	Warnings []string
+	// FileWarning is the one about the pipeline file, also in Warnings. It goes
+	// on the Check Run too: with `tests:` for `test:` the check can be green
+	// without the tests.
+	FileWarning string
 }
 
 // OriginOf returns the recorded source for a field, or "" if it was not
@@ -163,6 +190,7 @@ func LoadSpec(repoDir, filename string) (Spec, bool, error) {
 	if err := yaml.Unmarshal(raw, &spec); err != nil {
 		return Spec{}, false, fmt.Errorf("pipeline: %s is not valid YAML: %w", clean, err)
 	}
+	spec.Unknown = unknownKeys(raw)
 	return spec, true, nil
 }
 
@@ -183,14 +211,24 @@ func Resolve(repoDir string, in Inputs) (Plan, error) {
 
 	timeoutSource := orDefault(in.DefaultTimeoutSource, SourceSettings)
 	if found {
+		if len(spec.Unknown) > 0 {
+			plan.FileWarning = fmt.Sprintf("%s has keys that openpreflight does not know and ignores: %s. The keys are %s.",
+				file, strings.Join(spec.Unknown, ", "), strings.Join(specKeys, ", "))
+			plan.Warnings = append(plan.Warnings, plan.FileWarning)
+		}
 		plan.Runtime = strings.TrimSpace(spec.Runtime)
 		if spec.Timeout != "" {
 			d, err := ParseDuration(spec.Timeout)
 			if err != nil {
 				return Plan{}, fmt.Errorf("pipeline: %s: %w", file, err)
 			}
-			plan.Timeout = d
-			timeoutSource = file
+			if in.IsFork && in.DefaultTimeout > 0 && d > in.DefaultTimeout {
+				// Otherwise a stranger could hold a job slot for as long as they like.
+				plan.warn("%s sets timeout %s, but a fork pull request cannot raise the limit of %s.", file, d, in.DefaultTimeout)
+			} else {
+				plan.Timeout = d
+				timeoutSource = file
+			}
 		}
 	}
 	plan.record("timeout", plan.Timeout.String(), timeoutSource)

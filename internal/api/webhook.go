@@ -120,14 +120,7 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 	// stays the allow-list: an unknown or disabled repo still produces nothing.
 	skipReason := ""
 	if ev.IsFork {
-		switch {
-		case settings.SkipForkPRs:
-			skipReason = store.SkipReasonForkDisabled
-		case !s.dockerAvailable():
-			skipReason = store.SkipReasonForkNoDocker
-		case strings.TrimSpace(settings.DefaultRuntime) == "":
-			skipReason = store.SkipReasonForkNoRuntime
-		}
+		skipReason = s.forkSkipReason(settings)
 		if skipReason != "" {
 			s.log.Info("webhook: fork will be skipped with a check",
 				"repo", ev.Repo, "sha", ev.SHA, "reason", skipReason)
@@ -176,7 +169,7 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// A newer commit on the same ref makes the older run pointless.
-	s.cancelSuperseded(ev.Repo, ev.Branch, ev.SHA)
+	s.cancelSuperseded(ev.Repo, ev.Branch, ev.SHA, ev.IsFork, ev.PullNumber)
 
 	job, err := s.store.EnqueueJob(store.JobInput{
 		BindingID:      binding.ID,
@@ -213,11 +206,28 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "queued", "job": job.ID})
 }
 
+// forkSkipReason is why a fork job may not run under the current settings, or ""
+// if it may. Every path that enqueues a fork job has to ask.
+func (s *Server) forkSkipReason(settings store.Settings) string {
+	switch {
+	case settings.SkipForkPRs:
+		return store.SkipReasonForkDisabled
+	case !s.dockerAvailable():
+		return store.SkipReasonForkNoDocker
+	case strings.TrimSpace(settings.DefaultRuntime) == "":
+		return store.SkipReasonForkNoRuntime
+	}
+	return ""
+}
+
 // cancelSuperseded cancels in-flight jobs for the same repo and ref on a
 // different commit. Same-SHA jobs are left alone because the caller has already
 // dealt with them: the one-live-run-per-commit guard above either answered
 // "already queued" or cancelled the run in flight.
-func (s *Server) cancelSuperseded(repo, ref, sha string) {
+//
+// A branch name says nothing across repositories: a fork's `main` is not ours,
+// nor another fork's. A fork job only supersedes jobs of its own pull request.
+func (s *Server) cancelSuperseded(repo, ref, sha string, fork bool, pull int) {
 	if ref == "" {
 		return
 	}
@@ -227,7 +237,7 @@ func (s *Server) cancelSuperseded(repo, ref, sha string) {
 		return
 	}
 	for _, j := range jobs {
-		if j.SHA == sha {
+		if j.SHA == sha || j.IsFork != fork || fork && j.PullNumber != pull {
 			continue
 		}
 		if s.runner.CancelJob(j.ID) {

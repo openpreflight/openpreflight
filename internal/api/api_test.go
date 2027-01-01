@@ -3,6 +3,7 @@
 package api
 
 import (
+	"bufio"
 	"cmp"
 	"context"
 	"crypto/rand"
@@ -701,6 +702,105 @@ func TestRerunRequiresEnabledBinding(t *testing.T) {
 	}
 }
 
+// A re-run must stay a fork job and go through the fork policy again. Dropping
+// is_fork would run a stranger's code as a process on the host, in one click on
+// a job that was skipped to prevent exactly that.
+func TestRerunKeepsTheForkPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		skipForks  bool
+		docker     bool
+		runtime    string
+		wantReason string
+	}{
+		{"forks off", true, true, "node:24", store.SkipReasonForkDisabled},
+		{"no docker", false, false, "node:24", store.SkipReasonForkNoDocker},
+		{"no runtime", false, true, "", store.SkipReasonForkNoRuntime},
+		{"forks on", false, true, "node:24", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := newTestServer(t)
+			ts.dockerOK = func() bool { return tc.docker }
+			token := ts.login(t)
+			settings, err := ts.store.Settings()
+			if err != nil {
+				t.Fatal(err)
+			}
+			settings.SkipForkPRs = tc.skipForks
+			settings.DefaultRuntime = tc.runtime
+			if err := ts.store.SaveSettings(settings); err != nil {
+				t.Fatal(err)
+			}
+			ts.store.UpsertBinding(store.BindingInput{GitHubAppID: ts.app.ID, Repo: "acme/api", Enabled: true})
+			old, err := ts.store.EnqueueJob(store.JobInput{
+				GitHubAppID: ts.app.ID, Repo: "acme/api", SHA: "abc1234", InstallationID: 101,
+				IsFork: true, PullNumber: 7, SkipReason: store.SkipReasonForkDisabled,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := ts.store.FinishJobWithSkipReason(old.ID, store.JobSkipped, "skipped", "[]", "",
+				store.SkipReasonForkDisabled); err != nil {
+				t.Fatal(err)
+			}
+
+			job := ts.rerun(t, token, old.ID)
+			if !job.IsFork || job.PullNumber != 7 {
+				t.Fatalf("re-run lost the fork: is_fork %v pull_number %d", job.IsFork, job.PullNumber)
+			}
+			if job.SkipReason != tc.wantReason {
+				t.Fatalf("skip_reason %q, want %q", job.SkipReason, tc.wantReason)
+			}
+		})
+	}
+}
+
+// One live run per commit (ADR 005) holds for the Re-run button too: it
+// supersedes the run in flight, like a rerequest from GitHub.
+func TestRerunSupersedesTheRunInFlight(t *testing.T) {
+	ts := newTestServer(t)
+	token := ts.login(t)
+	ts.store.UpsertBinding(store.BindingInput{GitHubAppID: ts.app.ID, Repo: "acme/api", Enabled: true})
+	old, err := ts.store.EnqueueJob(store.JobInput{
+		GitHubAppID: ts.app.ID, Repo: "acme/api", SHA: "abc1234", InstallationID: 101,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	second := ts.rerun(t, token, old.ID)
+	// Re-running the first job again must supersede the second, not the first.
+	third := ts.rerun(t, token, old.ID)
+
+	for id, want := range map[string]string{
+		old.ID: store.JobCancelled, second.ID: store.JobCancelled, third.ID: store.JobQueued,
+	} {
+		job, err := ts.store.Job(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if job.Status != want {
+			t.Errorf("job %s: status %q, want %q", id, job.Status, want)
+		}
+	}
+}
+
+// rerun posts to the re-run endpoint and returns the job it created.
+func (ts *testServer) rerun(t *testing.T, token, id string) store.Job {
+	t.Helper()
+	rec := ts.authed(t, token, http.MethodPost, "/api/v1/jobs/"+id+"/rerun", "")
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("rerun: %d %s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Job store.Job `json:"job"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	return out.Job
+}
+
 func TestAuthenticatedPagesRender(t *testing.T) {
 	ts := newTestServer(t)
 	token := ts.login(t)
@@ -1119,6 +1219,42 @@ func TestJobLogStreamStopsWhenClientLeaves(t *testing.T) {
 	rec := ts.do(req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("in-flight stream: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// The live log goes through the request logger's ResponseWriter, which has to
+// pass a flush on: a reader sees the first line while the job still runs.
+func TestJobLogStreamSendsLinesWhileTheJobRuns(t *testing.T) {
+	ts := newTestServer(t)
+	job, err := ts.store.EnqueueJob(store.JobInput{
+		GitHubAppID: ts.app.ID, Repo: "acme/api", SHA: "ddd", ShareableLogs: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := logs.Create(ts.cfg.LogDir(), job.ID, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	w.Printf("first line\n")
+
+	srv := httptest.NewServer(ts.handler)
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/api/v1/jobs/"+job.ID+"/logs/stream", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("no response while the job runs: %v", err)
+	}
+	defer res.Body.Close()
+	line, err := bufio.NewReader(res.Body).ReadString('\n')
+	if err != nil || line != "data: first line\n" {
+		t.Fatalf("first line while the job runs = %q, %v", line, err)
 	}
 }
 

@@ -11,10 +11,48 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Built with Go 1.27.5**, which fixes six standard library
   vulnerabilities that `govulncheck` reports as reachable from the server:
   GO-2026-7037, 7038, 7039, 7049, 7051 and 7052.
+- **Re-run keeps a fork pull request a fork.** Re-run in the UI or the API
+  dropped the fork flag, so re-running a fork pull request, also one that was
+  skipped because forks are off, ran its code as a process on the server and
+  not in Docker. A re-run now goes through the same fork settings as the
+  webhook. The runner also refuses a fork job that has no image to run in.
+  Re-runs recorded before this release are marked as forks again.
+- **A fork pull request cannot cancel another branch's job.** A fork whose
+  branch had the same name as one of yours, for example `main`, cancelled the
+  job that was running for it. It now replaces only jobs of its own pull
+  request.
+
+### Fixed
+
+- **A live log is live.** The server held the log back until 4 KB had built up
+  or the job ended, so a quiet step showed nothing while it ran.
+- **A timed-out or cancelled job completes its Check Run.** When the timeout
+  came from the settings or the binding, or when the job was cancelled,
+  superseded or stopped by a shutdown, the Check Run stayed in progress on
+  GitHub, and a required check never got a result.
+- **Re-run supersedes the run in flight** for the same commit, like Re-run on
+  GitHub. Before, the commit got two live runs.
+- **A short GitHub outage no longer loses a result.** One failed call could
+  fail a job before it ran, or leave a passing commit with a check in progress
+  forever. The server now tries each Check Run call four times, and keeps
+  trying to report a finished job for about four hours.
+- **`timeout:` in the pipeline file can be longer than the default.** The job
+  still stopped at the timeout of the binding or the settings. A fork pull
+  request can only make it shorter.
+- **A step ends when its command ends.** With `npm start & npm test`, a job
+  without `runtime:` waited for the server it had started, until the timeout.
+  What a step leaves running with its output open is now stopped.
+- **Unknown keys in the pipeline file are reported.** `tests:` instead of
+  `test:` was ignored without a word. The log, the dry run and the Check Run
+  now name the key. The job still runs.
+- **A job that brings the server down is not run forever.** A job that was
+  running when the server was killed runs again at the next start. After three
+  such restarts it now fails, and its Check Run says why.
 
 ### Upgrade
 
-No configuration change is needed.
+Migration `0011_rerun_keeps_fork` runs on first boot and marks earlier re-runs
+of fork pull requests as forks again. No configuration change is needed.
 
 ## [2.5.0] - 2026-11-12
 

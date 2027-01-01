@@ -156,6 +156,25 @@ func (s *Server) rerunJob(w http.ResponseWriter, r *http.Request, _ store.User) 
 			"/jobs", old.Repo+" has no enabled binding, so it cannot be re-run.", "err")
 		return
 	}
+	// A fork's code is no more trusted the second time, so the re-run goes
+	// through the same policy as the webhook, under the settings as they are now.
+	skipReason := ""
+	if old.IsFork {
+		settings, err := s.store.Settings()
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		skipReason = s.forkSkipReason(settings)
+	}
+	// One live run per commit (ADR 005): like a rerequest from GitHub, this
+	// supersedes the run in flight.
+	if existing, err := s.store.InFlightJobForSuite(old.GitHubAppID, old.Repo, old.SHA); err == nil {
+		s.runner.CancelJob(existing.ID)
+	} else if !errors.Is(err, store.ErrNotFound) {
+		s.fail(w, r, err)
+		return
+	}
 	job, err := s.store.EnqueueJob(store.JobInput{
 		BindingID:   binding.ID,
 		GitHubAppID: old.GitHubAppID,
@@ -169,12 +188,20 @@ func (s *Server) rerunJob(w http.ResponseWriter, r *http.Request, _ store.User) 
 		InstallationID: old.InstallationID,
 		CheckName:      binding.CheckName,
 		ShareableLogs:  binding.ShareableLogs,
+		IsFork:         old.IsFork,
+		PullNumber:     old.PullNumber,
+		SkipReason:     skipReason,
 	})
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	s.runner.Notify()
+	if skipReason != "" {
+		s.reply(w, r, http.StatusAccepted, map[string]any{"job": job, "will_skip": skipReason},
+			"/jobs", "The re-run will be skipped: this is a fork pull request, and the current settings do not run it.", "warn")
+		return
+	}
 	s.reply(w, r, http.StatusAccepted, map[string]any{"job": job},
 		"/jobs", "Re-run queued for "+job.Repo+".", "ok")
 }

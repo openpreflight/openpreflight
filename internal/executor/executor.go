@@ -63,6 +63,11 @@ type Executor interface {
 // Process runs steps as child processes of this server.
 type Process struct{}
 
+// outputGrace is how long a step's output stays open after its command ended.
+// A process left in the background (`npm start & npm test`) holds the output
+// open, and waiting for it would hang the step until the timeout.
+const outputGrace = 3 * time.Second
+
 // Run executes one step, killing the whole process group on timeout or cancel so
 // a detached `npm test` child cannot outlive the job.
 func (Process) Run(ctx context.Context, step Step, out io.Writer) Result {
@@ -78,6 +83,7 @@ func (Process) Run(ctx context.Context, step Step, out io.Writer) Result {
 	// Own process group: killing the negated pid takes the shell and everything
 	// it spawned.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.WaitDelay = outputGrace
 
 	if err := cmd.Start(); err != nil {
 		res.Err = err.Error()
@@ -92,6 +98,14 @@ func (Process) Run(ctx context.Context, step Step, out io.Writer) Result {
 	select {
 	case err := <-done:
 		res.Duration = time.Since(start)
+		if errors.Is(err, exec.ErrWaitDelay) {
+			fmt.Fprintf(out, "\nstopped the processes that %s left running in the background\n", step.Name)
+			syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			err = nil // the command itself exited with 0
+		} else if err != nil {
+			// A failed step ends the job, so nothing may outlive it.
+			syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
 		res.ExitCode = exitCode(err)
 		if err != nil && res.ExitCode == -1 {
 			res.Err = err.Error()

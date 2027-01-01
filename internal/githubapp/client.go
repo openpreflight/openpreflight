@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rsa"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -24,6 +25,8 @@ type Client struct {
 	apiURL  string
 	http    *http.Client
 	nowFunc func() time.Time
+	// retryWaits are the pauses before doRetry tries again.
+	retryWaits []time.Duration
 
 	mu     sync.Mutex
 	tokens map[int64]cachedToken // installation id → token
@@ -44,12 +47,13 @@ func New(appID int64, pemData, apiURL string) (*Client, error) {
 		apiURL = "https://api.github.com"
 	}
 	return &Client{
-		appID:   appID,
-		key:     key,
-		apiURL:  strings.TrimRight(apiURL, "/"),
-		http:    &http.Client{Timeout: 30 * time.Second},
-		nowFunc: time.Now,
-		tokens:  map[int64]cachedToken{},
+		appID:      appID,
+		key:        key,
+		apiURL:     strings.TrimRight(apiURL, "/"),
+		http:       &http.Client{Timeout: 30 * time.Second},
+		nowFunc:    time.Now,
+		retryWaits: []time.Duration{500 * time.Millisecond, 2 * time.Second, 5 * time.Second},
+		tokens:     map[int64]cachedToken{},
 	}, nil
 }
 
@@ -146,6 +150,47 @@ func (c *Client) do(ctx context.Context, method, path, authz string, body any, o
 	return nil
 }
 
+// doRetry is do for the calls that decide whether a commit gets its result:
+// one 502 from GitHub must not fail a job or leave its check in progress. A
+// create that GitHub carried out but answered with an error is sent twice; the
+// newer Check Run then hides the older one, which beats having none.
+func (c *Client) doRetry(ctx context.Context, method, path, authz string, body any, out any) error {
+	for _, wait := range c.retryWaits {
+		err := c.do(ctx, method, path, authz, body, out)
+		if err == nil || !outage(err) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(wait):
+		}
+	}
+	return c.do(ctx, method, path, authz, body, out)
+}
+
+// outage reports an error that says nothing about the request itself: GitHub
+// did not answer, or answered with a 5xx.
+func outage(err error) bool {
+	var api *APIError
+	if errors.As(err, &api) {
+		return api.Status >= 500
+	}
+	var network *url.Error
+	return errors.As(err, &network)
+}
+
+// Retryable reports whether the same call can work later: an outage or a rate
+// limit, and not a missing permission or a deleted repository.
+func Retryable(err error) bool {
+	var api *APIError
+	if errors.As(err, &api) && api.Status < 500 {
+		return api.Status == http.StatusTooManyRequests ||
+			api.Status == http.StatusForbidden && strings.Contains(strings.ToLower(api.Body), "rate limit")
+	}
+	return outage(err)
+}
+
 func (c *Client) appAuth() (string, error) {
 	tok, err := AppJWT(c.appID, c.key, c.nowFunc())
 	if err != nil {
@@ -231,7 +276,7 @@ func (c *Client) InstallationToken(ctx context.Context, installationID int64) (s
 		ExpiresAt string `json:"expires_at"`
 	}
 	path := fmt.Sprintf("/app/installations/%d/access_tokens", installationID)
-	if err := c.do(ctx, http.MethodPost, path, auth, map[string]any{}, &res); err != nil {
+	if err := c.doRetry(ctx, http.MethodPost, path, auth, map[string]any{}, &res); err != nil {
 		return "", err
 	}
 	if res.Token == "" {

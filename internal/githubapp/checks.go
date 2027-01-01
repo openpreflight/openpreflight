@@ -69,7 +69,7 @@ func (c *Client) CreateCheckRun(ctx context.Context, installationID int64, in Cr
 	}
 	var out CheckRun
 	path := fmt.Sprintf("/repos/%s/check-runs", in.Repo)
-	if err := c.do(ctx, http.MethodPost, path, "Bearer "+token, body, &out); err != nil {
+	if err := c.doRetry(ctx, http.MethodPost, path, "Bearer "+token, body, &out); err != nil {
 		return CheckRun{}, err
 	}
 	return out, nil
@@ -102,7 +102,7 @@ func (c *Client) CompleteCheckRun(ctx context.Context, installationID int64, in 
 		body["output"] = truncateOutput(*in.Output)
 	}
 	path := fmt.Sprintf("/repos/%s/check-runs/%d", in.Repo, in.CheckRunID)
-	return c.do(ctx, http.MethodPatch, path, "Bearer "+token, body, nil)
+	return c.doRetry(ctx, http.MethodPatch, path, "Bearer "+token, body, nil)
 }
 
 // ReopenCheckRunInput moves an existing Check Run back to in_progress.
@@ -138,7 +138,7 @@ func (c *Client) ReopenCheckRun(ctx context.Context, installationID int64, in Re
 		body["output"] = truncateOutput(*in.Output)
 	}
 	path := fmt.Sprintf("/repos/%s/check-runs/%d", in.Repo, in.CheckRunID)
-	return c.do(ctx, http.MethodPatch, path, "Bearer "+token, body, nil)
+	return c.doRetry(ctx, http.MethodPatch, path, "Bearer "+token, body, nil)
 }
 
 // truncateOutput keeps the payload under maxOutputBytes and says so in place of

@@ -446,6 +446,127 @@ func TestRunnerTimeoutIsReported(t *testing.T) {
 	}
 }
 
+// The timeout above comes from the pipeline file, which gets its own context. One
+// from settings or the binding expires the job's own context, and the completion
+// PATCH must still go out: otherwise the Check Run stays in_progress and a
+// required check never resolves.
+func TestRunnerDefaultTimeoutCompletesTheCheckRun(t *testing.T) {
+	h := newHarness(t)
+	settings, err := h.store.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.DefaultTimeoutSeconds = 2
+	if err := h.store.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	sha := testsupport.NewRepo(t, h.repos, "acme/api", map[string]string{
+		".ci.yml": "test: sleep 60\n",
+	})
+	b := h.binding(t, store.BindingInput{Repo: "acme/api", Enabled: true})
+	job := h.runOne(t, store.JobInput{
+		BindingID: b.ID, GitHubAppID: h.app.ID, Repo: "acme/api", SHA: sha, InstallationID: 101,
+	})
+	if job.Status != store.JobCancelled || job.Conclusion != "timed_out" {
+		t.Fatalf("status %q conclusion %q", job.Status, job.Conclusion)
+	}
+	h.wantCompleted(t, "timed_out")
+}
+
+// A cancelled job and a worker shutting down both end the job's context while a
+// step runs. Both must still tell GitHub.
+func TestRunnerCancelCompletesTheCheckRun(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		stop func(h *harness, jobID string, shutdown context.CancelFunc)
+	}{
+		{"cancel", func(h *harness, jobID string, _ context.CancelFunc) { h.runner.CancelJob(jobID) }},
+		{"shutdown", func(_ *harness, _ string, shutdown context.CancelFunc) { shutdown() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			sha := testsupport.NewRepo(t, h.repos, "acme/api", map[string]string{
+				".ci.yml": "test: echo step-started; sleep 60\n",
+			})
+			b := h.binding(t, store.BindingInput{Repo: "acme/api", Enabled: true})
+			job, err := h.store.EnqueueJob(store.JobInput{
+				BindingID: b.ID, GitHubAppID: h.app.ID, Repo: "acme/api", SHA: sha, InstallationID: 101,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			ctx, shutdown := context.WithCancel(context.Background())
+			defer shutdown()
+			go h.runner.Start(ctx)
+			waitFor(t, "the step to start", func() bool {
+				body, _ := logs.Read(h.cfg.LogDir(), job.ID)
+				return strings.Contains(body, "\nstep-started")
+			})
+			tc.stop(h, job.ID, shutdown)
+			waitFor(t, "the job to unwind", func() bool { return h.runner.Active() == 0 })
+
+			settled, err := h.store.Job(job.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if settled.Status != store.JobCancelled || settled.Conclusion != "cancelled" {
+				t.Fatalf("status %q conclusion %q", settled.Status, settled.Conclusion)
+			}
+			h.wantCompleted(t, "cancelled")
+		})
+	}
+}
+
+// wantCompleted asserts that GitHub got exactly one completion, with conclusion.
+func (h *harness) wantCompleted(t *testing.T, conclusion string) {
+	t.Helper()
+	completed := h.github.CompletedCheckRuns()
+	if len(completed) != 1 {
+		t.Fatalf("want one completion PATCH, got %d: %+v", len(completed), completed)
+	}
+	if body := completed[0].Body; body["status"] != "completed" || body["conclusion"] != conclusion {
+		t.Fatalf("want a completed %q Check Run, got %+v", conclusion, body)
+	}
+}
+
+func waitFor(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for !done() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// The webhook and Re-run both refuse a fork job that has no image, but settings
+// can change while the job is queued. The runner is the last check before fork
+// code would run as a process on the host.
+func TestRunnerNeverRunsAForkOnTheHost(t *testing.T) {
+	h := newHarness(t)
+	sha := testsupport.NewRepo(t, h.repos, "acme/api", map[string]string{
+		".ci.yml": "test: echo fork-code-ran\n",
+	})
+	b := h.binding(t, store.BindingInput{Repo: "acme/api", Enabled: true})
+	job := h.runOne(t, store.JobInput{
+		BindingID: b.ID, GitHubAppID: h.app.ID, Repo: "acme/api", SHA: sha,
+		InstallationID: 101, IsFork: true, PullNumber: 7,
+	})
+	if job.Status != store.JobSkipped || job.SkipReason != store.SkipReasonForkNoRuntime {
+		t.Fatalf("status %q skip_reason %q", job.Status, job.SkipReason)
+	}
+	body, err := logs.Read(h.cfg.LogDir(), job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(body, "fork-code-ran") {
+		t.Fatalf("fork code ran on the host:\n%s", body)
+	}
+	h.wantCompleted(t, "skipped")
+}
+
 // TestRunnerReusesCheckRunAfterRequeue is the regression test for the orphaned
 // Check Run. A job interrupted by a crash or a Coolify redeploy is requeued with
 // its check_run_id intact; if the runner created a second Check Run, the first
@@ -849,4 +970,117 @@ func TestGitBaseURLDerivation(t *testing.T) {
 			t.Errorf("GitBaseURL(%q) = %q want %q", in, got, want)
 		}
 	}
+}
+
+// The pipeline file can raise the timeout above the default, and a cancel must
+// still stop the job after the default has passed.
+func TestRunnerPipelineFileRaisesTheTimeout(t *testing.T) {
+	setup := func(t *testing.T, steps string) (*harness, store.JobInput) {
+		h := newHarness(t)
+		settings, err := h.store.Settings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings.DefaultTimeoutSeconds = 2
+		if err := h.store.SaveSettings(settings); err != nil {
+			t.Fatal(err)
+		}
+		sha := testsupport.NewRepo(t, h.repos, "acme/api", map[string]string{".ci.yml": "timeout: 60s\n" + steps})
+		b := h.binding(t, store.BindingInput{Repo: "acme/api", Enabled: true})
+		return h, store.JobInput{BindingID: b.ID, GitHubAppID: h.app.ID, Repo: "acme/api", SHA: sha, InstallationID: 101}
+	}
+	t.Run("passes", func(t *testing.T) {
+		h, in := setup(t, "test: sleep 4\n")
+		if job := h.runOne(t, in); job.Conclusion != "success" {
+			t.Fatalf("status %q conclusion %q", job.Status, job.Conclusion)
+		}
+	})
+	t.Run("cancel", func(t *testing.T) {
+		h, in := setup(t, "test: sleep 50\n")
+		job, err := h.store.EnqueueJob(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, stop := context.WithCancel(context.Background())
+		defer stop()
+		go h.runner.Start(ctx)
+		time.Sleep(4 * time.Second)
+		if !h.runner.CancelJob(job.ID) {
+			t.Fatal("the job was over before the file's timeout")
+		}
+		waitFor(t, "the job to unwind", func() bool { return h.runner.Active() == 0 })
+		h.wantCompleted(t, "cancelled")
+	})
+}
+
+// GitHub being down when a job ends must not leave its check in progress.
+func TestRunnerCompletesTheCheckRunAfterAnOutage(t *testing.T) {
+	h := newHarness(t)
+	h.runner.completeWaits = []time.Duration{100 * time.Millisecond, 100 * time.Millisecond, 100 * time.Millisecond}
+	sha := testsupport.NewRepo(t, h.repos, "acme/api", map[string]string{
+		".ci.yml": "test: echo step-started; sleep 2\n",
+	})
+	b := h.binding(t, store.BindingInput{Repo: "acme/api", Enabled: true})
+	job, err := h.store.EnqueueJob(store.JobInput{
+		BindingID: b.ID, GitHubAppID: h.app.ID, Repo: "acme/api", SHA: sha, InstallationID: 101,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go h.runner.Start(ctx)
+	waitFor(t, "the step to start", func() bool {
+		body, _ := logs.Read(h.cfg.LogDir(), job.ID)
+		return strings.Contains(body, "\nstep-started")
+	})
+	h.github.Outage(5) // the four quick tries, and the first later one
+	waitFor(t, "the completion", func() bool { return len(h.github.CompletedCheckRuns()) > 0 })
+	h.wantCompleted(t, "success")
+}
+
+// A reader on GitHub cannot see the log, so the Check Run says it too.
+func TestRunnerReportsUnknownKeysOnTheCheckRun(t *testing.T) {
+	h := newHarness(t)
+	sha := testsupport.NewRepo(t, h.repos, "acme/api", map[string]string{
+		".ci.yml": "test: echo ok\nbuilds: echo never\n",
+	})
+	b := h.binding(t, store.BindingInput{Repo: "acme/api", Enabled: true})
+	h.runOne(t, store.JobInput{
+		BindingID: b.ID, GitHubAppID: h.app.ID, Repo: "acme/api", SHA: sha, InstallationID: 101,
+	})
+	h.wantCompleted(t, "success")
+	out, _ := h.github.CompletedCheckRuns()[0].Body["output"].(map[string]any)
+	if summary, _ := out["summary"].(string); !strings.Contains(summary, "ignores: builds.") {
+		t.Fatalf("summary: %q", summary)
+	}
+}
+
+func TestRunnerGivesUpOnAJobThatKeepsBeingInterrupted(t *testing.T) {
+	h := newHarness(t)
+	sha := testsupport.NewRepo(t, h.repos, "acme/api", map[string]string{".ci.yml": "test: echo it-ran\n"})
+	b := h.binding(t, store.BindingInput{Repo: "acme/api", Enabled: true})
+	job, err := h.store.EnqueueJob(store.JobInput{
+		BindingID: b.ID, GitHubAppID: h.app.ID, Repo: "acme/api", SHA: sha, InstallationID: 101,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Three starts that each ended with the process killed.
+	for range 3 {
+		if _, err := h.store.ClaimNextJob(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.store.RequeueStaleJobs(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settled := h.drainJob(t, job.ID)
+	if settled.Status != store.JobError || settled.Error != store.InterruptedTooOften {
+		t.Fatalf("status %q error %q", settled.Status, settled.Error)
+	}
+	if body, _ := logs.Read(h.cfg.LogDir(), job.ID); strings.Contains(body, "it-ran") {
+		t.Fatalf("the job ran a fourth time:\n%s", body)
+	}
+	h.wantCompleted(t, "failure")
 }
