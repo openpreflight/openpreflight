@@ -252,3 +252,25 @@ func TestDockerRunAppliesLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestDockerRunMountsTheCache(t *testing.T) {
+	bin := writeFakeDocker(t, `echo "$*"`)
+	cache := t.TempDir()
+	run := func(dir string) string {
+		var out strings.Builder
+		Docker{Bin: bin, Image: "node:24"}.Run(context.Background(), Step{
+			Name: "test", Command: "true", Dir: t.TempDir(), Cache: dir,
+			Env: BaseEnv("/host/workspace", nil),
+		}, &out)
+		return out.String()
+	}
+	got := run(cache)
+	for _, want := range []string{"--volume " + cache + ":/cache ", "--env CI_CACHE_DIR=/cache ", "--env npm_config_cache=/cache/npm ", "--env GOMODCACHE=/cache/go-mod "} {
+		if !strings.Contains(got, want) {
+			t.Errorf("argv %q does not have %q", got, want)
+		}
+	}
+	if got := run(""); strings.Contains(got, "/cache") || strings.Contains(got, "CI_CACHE_DIR") {
+		t.Errorf("no cache asked for: %q", got)
+	}
+}

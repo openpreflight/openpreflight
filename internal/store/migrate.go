@@ -268,6 +268,13 @@ CREATE TABLE api_tokens (
 	last_used_at TEXT
 );
 `},
+
+	// 0017: a dependency cache per repository. Off: a job that starts from
+	// nothing is what every install has now.
+	{"0017_dependency_cache", `
+ALTER TABLE repo_bindings ADD COLUMN cache INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE settings ADD COLUMN repo_cache_mb INTEGER NOT NULL DEFAULT 2048;
+`},
 }
 
 func (s *Store) migrate() error {

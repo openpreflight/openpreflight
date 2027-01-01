@@ -33,12 +33,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **API tokens.** Settings → API tokens makes a token for a script: read only
   or full access, with an expiry date, shown once and revocable. A token cannot
   make tokens or change the password. A password change revokes every token.
+- **A dependency cache, per repository and off by default.** npm, Yarn 1, pip
+  and Go keep their downloads between jobs, and `CI_CACHE_DIR` is there for the
+  rest. Fork pull requests neither read nor write it. Settings → Runner limits
+  its size, 2 GiB unless you change it.
 
 ### Upgrade
 
 Migrations run on first boot. `0012_binding_secrets` adds a table,
 `0013_job_limits` adds three settings, `0014_webhook_log` adds columns to the
-deliveries table, `0015_failure_webhook` adds a setting, and `0016_api_tokens` adds a table. No configuration change is needed. A
+deliveries table, `0015_failure_webhook` adds a setting, `0016_api_tokens` adds a table, and `0017_dependency_cache` adds two settings.
+No configuration change is needed. A
 Docker job may now have at most 4096 processes; set `job_pids_limit` to 0 to
 turn that off.
 

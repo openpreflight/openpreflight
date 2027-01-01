@@ -62,6 +62,8 @@ type Runner struct {
 	wg      sync.WaitGroup
 	mu      sync.Mutex
 	running map[string]context.CancelFunc
+
+	caches *workspace.Caches
 }
 
 // New builds a runner. Jobs with an empty runtime use the process executor;
@@ -78,8 +80,13 @@ func New(st *store.Store, cfg config.Config, log *slog.Logger) *Runner {
 			10 * time.Minute, 20 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour},
 		checks:  make(chan struct{}, 1),
 		running: map[string]context.CancelFunc{},
+		caches:  workspace.NewCaches(cfg.WorkspaceDir()),
 	}
 }
+
+// ClearCache removes a binding's dependency cache, now or when the job that is
+// using it ends.
+func (r *Runner) ClearCache(bindingID int64) (now bool, err error) { return r.caches.Clear(bindingID) }
 
 // Notify wakes the loop after an enqueue.
 func (r *Runner) Notify() {
@@ -635,6 +642,10 @@ func (r *Runner) runJob(parent context.Context, job store.Job, settings store.Se
 		complete("failure", nil, msg)
 		return err
 	}
+	cache := r.openCache(job, binding, w)
+	if cache != "" {
+		defer r.closeCache(binding, settings, w)
+	}
 	w.Printf("\n")
 
 	env := executor.BaseEnv(ws.Root, map[string]string{
@@ -660,6 +671,7 @@ func (r *Runner) runJob(parent context.Context, job store.Job, settings store.Se
 			Dir:     ws.Repo,
 			Env:     env,
 			Secrets: secrets,
+			Cache:   cache,
 		}, w)
 		results = append(results, res)
 		w.Printf("\n--- %s: %s in %s ---\n", step.Name, outcome(res), res.Duration.Round(time.Millisecond))
@@ -808,6 +820,7 @@ func (r *Runner) pruneOnce() {
 	if err := r.store.PruneSessions(); err != nil {
 		r.log.Error("prune sessions", "error", err)
 	}
+	r.sweepCaches()
 	if err := r.store.TrimDeliveries(); err != nil {
 		r.log.Error("trim deliveries", "error", err)
 	}

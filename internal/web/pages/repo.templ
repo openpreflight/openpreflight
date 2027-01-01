@@ -100,6 +100,22 @@ templ Repo(p web.Page) {
 						@detailRow("Empty pipeline") {
 							{ orDefault(b.OnEmptyPipeline, "skip") }
 						}
+						@detailRow("Dependency cache") {
+							if b.Cache {
+								<span class="mr-2">on</span>
+								@layouts.Confirm(layouts.ConfirmProps{
+									ID:           "clear-cache",
+									Token:        p.CSRFToken,
+									Action:       "/api/v1/bindings/" + itoa64(b.ID) + "/cache/delete",
+									Trigger:      "Clear",
+									Title:        "Clear the cache?",
+									Description:  "The next job downloads its packages again.",
+									Confirm:      "Clear the cache",
+								})
+							} else {
+								off
+							}
+						}
 					}
 				</div>
 			}

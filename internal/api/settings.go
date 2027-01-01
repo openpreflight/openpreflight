@@ -50,6 +50,7 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, _ store.U
 	next.LogRetentionDays = in.Int("log_retention_days", current.LogRetentionDays)
 	next.JobMemoryMB = in.Int("job_memory_mb", current.JobMemoryMB)
 	next.JobPidsLimit = in.Int("job_pids_limit", current.JobPidsLimit)
+	next.RepoCacheMB = in.Int("repo_cache_mb", current.RepoCacheMB)
 	if v := in.Str("job_cpus"); v != "" {
 		if next.JobCPUs, err = strconv.ParseFloat(v, 64); err != nil {
 			s.badRequest(w, r, errors.New("job_cpus must be a number, such as 1.5"))
@@ -132,6 +133,8 @@ func checkJobLimits(v store.Settings) error {
 		return errors.New("job_cpus must be 0 (no limit) or from 0.1 up to the number of CPUs on the Docker host")
 	case v.JobPidsLimit != 0 && v.JobPidsLimit < 32:
 		return errors.New("job_pids_limit must be 0 (no limit) or at least 32")
+	case v.RepoCacheMB != 0 && v.RepoCacheMB < 64:
+		return errors.New("repo_cache_mb must be 0 (no limit) or at least 64")
 	}
 	return nil
 }

@@ -47,6 +47,7 @@ func (s *Server) upsertBinding(w http.ResponseWriter, r *http.Request, _ store.U
 		BuildCmd:          in.Str("build_cmd"),
 		ShareableLogs:     in.Bool("shareable_logs"),
 		OnEmptyPipeline:   in.Str("on_empty_pipeline"),
+		Cache:             in.Bool("cache"),
 	})
 	if err != nil {
 		s.badRequest(w, r, err)
@@ -126,6 +127,7 @@ func (s *Server) bulkBindings(w http.ResponseWriter, r *http.Request, _ store.Us
 			s.fail(w, r, err)
 			return
 		}
+		s.dropCache(b.ID)
 		removed++
 	}
 	msg := "Selection saved: nothing changed."
@@ -152,6 +154,7 @@ func bindingInputFrom(b store.RepoBinding) store.BindingInput {
 		BuildCmd:          b.BuildCmd,
 		ShareableLogs:     b.ShareableLogs,
 		OnEmptyPipeline:   b.OnEmptyPipeline,
+		Cache:             b.Cache,
 	}
 }
 
@@ -191,6 +194,33 @@ func (s *Server) deleteBinding(w http.ResponseWriter, r *http.Request, _ store.U
 		s.notFound(w, r, err)
 		return
 	}
+	s.dropCache(id)
 	s.reply(w, r, http.StatusOK, map[string]string{"status": "deleted"},
 		"/repos", "Binding removed.", "ok")
+}
+
+// dropCache removes the cache of a binding that is gone. The hourly sweep tries
+// again, so a failure is not the caller's problem.
+func (s *Server) dropCache(bindingID int64) {
+	if _, err := s.runner.ClearCache(bindingID); err != nil {
+		s.log.Error("remove cache", "binding", bindingID, "error", err)
+	}
+}
+
+// clearCache empties a repository's dependency cache.
+func (s *Server) clearCache(w http.ResponseWriter, r *http.Request, _ store.User) {
+	binding, ok := s.pathBinding(w, r)
+	if !ok {
+		return
+	}
+	now, err := s.runner.ClearCache(binding.ID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	status, msg := "cleared", "Cache cleared."
+	if !now {
+		status, msg = "pending", "A job is using the cache. It is cleared when that job ends."
+	}
+	s.reply(w, r, http.StatusOK, map[string]string{"status": status}, repoPath(binding.ID), msg, "ok")
 }

@@ -115,3 +115,26 @@ func TestRerunOfARunNowStaysManual(t *testing.T) {
 		}
 	}
 }
+
+func TestCacheSettingAndClear(t *testing.T) {
+	ts := newTestServer(t)
+	token := ts.login(t)
+	rec := ts.authed(t, token, http.MethodPut, "/api/v1/bindings",
+		`{"github_app_id":`+itoa(ts.app.ID)+`,"repo":"acme/api","enabled":true,"cache":true}`)
+	var out struct {
+		Binding store.RepoBinding `json:"binding"`
+	}
+	json.Unmarshal(rec.Body.Bytes(), &out)
+	if rec.Code != http.StatusOK || !out.Binding.Cache {
+		t.Fatalf("save: %d %s", rec.Code, rec.Body.String())
+	}
+	path := "/api/v1/bindings/" + itoa(out.Binding.ID)
+	// Off and on again must not lose the setting.
+	ts.authed(t, token, http.MethodPost, path+"/toggle", "")
+	if b, _ := ts.store.Binding(out.Binding.ID); !b.Cache {
+		t.Error("toggle turned the cache off")
+	}
+	if rec := ts.authed(t, token, http.MethodDelete, path+"/cache", ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "cleared") {
+		t.Errorf("clear: %d %s", rec.Code, rec.Body.String())
+	}
+}

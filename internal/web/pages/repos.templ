@@ -429,6 +429,7 @@ templ reposEditorForm(p web.Page) {
 			<div class="divide-y">
 				@switchRow("b_enabled", "enabled", "Enabled", "Off means webhooks for this repo are dropped, even with a valid signature.", bindingEnabledChecked(editing, edit.Enabled), false)
 				@switchRow("b_shareable", "shareable_logs", "Public build logs", "Anyone holding a run's /runs/{id} link can read its full output without signing in. Run ids are random, but treat the link as a secret.", shareableChecked(editing, edit.ShareableLogs), true)
+				@switchRow("b_cache", "cache", "Dependency cache", "Keeps downloaded packages between this repo's jobs. Anyone who can push a branch can change what later jobs find in it. Fork pull requests do not read or write it.", edit.Cache, false)
 			</div>
 		}
 		// Rarely needed, so folded: every one of these inherits a sensible

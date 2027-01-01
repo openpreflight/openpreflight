@@ -60,8 +60,12 @@ func (w *Workspace) Usage() (int64, error) {
 	if w == nil || w.Root == "" {
 		return 0, nil
 	}
+	return treeSize(w.Root)
+}
+
+func treeSize(root string) (int64, error) {
 	var total int64
-	err := filepath.WalkDir(w.Root, func(_ string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
 		if err != nil {
 			// A build can delete a file mid-walk; that is not a measurement
 			// failure worth failing the job over.

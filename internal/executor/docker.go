@@ -53,6 +53,9 @@ func (l Limits) args() []string {
 	return out
 }
 
+// dockerCacheDir is where a job container sees the repository's cache.
+const dockerCacheDir = "/cache"
+
 // defaultProbeTimeout bounds `docker info`. It is deliberately generous: the
 // probe's answer decides whether a job fails with "the engine is not
 // reachable", so a false negative fails a build that would have worked. A busy
@@ -159,6 +162,19 @@ func (d Docker) Run(ctx context.Context, step Step, out io.Writer) Result {
 			continue
 		}
 		args = append(args, "--env", key+"="+val)
+	}
+	if step.Cache != "" {
+		cache, err := filepath.Abs(step.Cache)
+		if err != nil {
+			res.Err = err.Error()
+			res.ExitCode = -1
+			res.Duration = time.Since(start)
+			return res
+		}
+		args = append(args, "--volume", hostPath(cache)+":"+dockerCacheDir)
+		for _, kv := range cacheEnv(dockerCacheDir) {
+			args = append(args, "--env", kv)
+		}
 	}
 	// Name only: docker reads the value from its own environment. NAME=value
 	// here would show every secret to anyone who can run ps.

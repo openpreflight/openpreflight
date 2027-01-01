@@ -128,6 +128,11 @@ templ settingsRunner(p web.Page) {
 				@input.Input(input.Props{ID: "job_pids_limit", Name: "job_pids_limit", Type: "number", Class: "w-32", Value: itoa(settings.JobPidsLimit), Attributes: templ.Attributes{"min": "0", "inputmode": "numeric"}})
 			}
 		}
+		@fieldRow("repo_cache_mb", "Cache per repository", "For repositories with the dependency cache on. A cache over this size is cleared after the job. 0 is no limit.") {
+			@unitInput("MiB") {
+				@input.Input(input.Props{ID: "repo_cache_mb", Name: "repo_cache_mb", Type: "number", Class: "w-32", Value: itoa(settings.RepoCacheMB), Attributes: templ.Attributes{"min": "0", "inputmode": "numeric"}})
+			}
+		}
 		@switchRow("skip_fork_prs", "skip_fork_prs", "Skip fork pull requests", "Leave on unless Docker is working and a default runtime is set. Fork jobs always run in Docker.", settings.SkipForkPRs, false)
 	}
 }

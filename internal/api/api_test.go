@@ -1660,7 +1660,7 @@ func TestSettingsJobLimits(t *testing.T) {
 	patch(`{"log_retention_days":30}`, http.StatusOK)
 	for _, bad := range []string{
 		`{"job_memory_mb":8}`, `{"job_memory_mb":-1}`, `{"job_cpus":-1}`, `{"job_cpus":"NaN"}`,
-		`{"job_cpus":"two"}`, `{"job_pids_limit":1}`,
+		`{"job_cpus":"two"}`, `{"job_pids_limit":1}`, `{"repo_cache_mb":1}`,
 	} {
 		patch(bad, http.StatusBadRequest)
 	}
