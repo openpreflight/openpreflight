@@ -11,6 +11,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Built with Go 1.27.5**, which fixes six standard library
   vulnerabilities that `govulncheck` reports as reachable from the server:
   GO-2026-7037, 7038, 7039, 7049, 7051 and 7052.
+- **Re-run keeps a fork pull request a fork.** Re-run in the UI or the API
+  dropped the fork flag, so re-running a fork pull request, also one that was
+  skipped because forks are off, ran its code as a process on the server and
+  not in Docker. A re-run now goes through the same fork settings as the
+  webhook. The runner also refuses a fork job that has no image to run in.
+
+### Fixed
+
+- **A timed-out or cancelled job completes its Check Run.** When the timeout
+  came from the settings or the binding, or when the job was cancelled,
+  superseded or stopped by a shutdown, the Check Run stayed in progress on
+  GitHub, and a required check never got a result.
+- **Re-run supersedes the run in flight** for the same commit, like Re-run on
+  GitHub. Before, the commit got two live runs.
 
 ### Upgrade
 

@@ -30,6 +30,10 @@ const pollInterval = 5 * time.Second
 // hourly is plenty.
 const pruneInterval = time.Hour
 
+// completeTimeout bounds the final Check Run PATCH. A cancelled step can take 7s
+// to die first, and both must fit in the server's 30s shutdown window.
+const completeTimeout = 20 * time.Second
+
 // Runner is the data plane: it claims queued jobs and runs them.
 type Runner struct {
 	store   *store.Store
@@ -296,7 +300,12 @@ func (r *Runner) runJob(ctx context.Context, job store.Job, settings store.Setti
 		if body != "" {
 			out.Text = "```\n" + body + "\n```"
 		}
-		if err := client.CompleteCheckRun(ctx, job.InstallationID, githubapp.CompleteCheckRunInput{
+		// Detached from ctx, which is already done when the job timed out, was
+		// cancelled or the server is shutting down. Those are the cases where a
+		// PATCH that never leaves would hang a required check in_progress.
+		patchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), completeTimeout)
+		defer cancel()
+		if err := client.CompleteCheckRun(patchCtx, job.InstallationID, githubapp.CompleteCheckRunInput{
 			Repo:       job.Repo,
 			CheckRunID: checkRunID,
 			Conclusion: conclusion,
@@ -498,6 +507,19 @@ func (r *Runner) runJob(ctx context.Context, job store.Job, settings store.Setti
 	// plan.Runtime already includes the fork fallback to settings.default_runtime,
 	// applied inside Resolve so that it carries an origin like every other value.
 	image := strings.TrimSpace(plan.Runtime)
+	// The webhook and Re-run refuse a fork with no image to run in, but
+	// default_runtime can be cleared while the job is queued. Fork code never
+	// runs as a process on this host (ADR 004), so this is checked here too.
+	if job.IsFork && image == "" {
+		msg := skipExplanation(store.SkipReasonForkNoRuntime)
+		w.Printf("%s\n", msg)
+		if err := r.store.FinishJobWithSkipReason(
+			job.ID, store.JobSkipped, "skipped", "[]", "", store.SkipReasonForkNoRuntime); err != nil {
+			r.log.Error("finish fork skip", "job", job.ID, "error", err)
+		}
+		complete("skipped", nil, msg)
+		return nil
+	}
 	exec := r.exec
 	if image != "" {
 		if err := executor.ValidImage(image); err != nil {

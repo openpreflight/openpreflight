@@ -120,14 +120,7 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 	// stays the allow-list: an unknown or disabled repo still produces nothing.
 	skipReason := ""
 	if ev.IsFork {
-		switch {
-		case settings.SkipForkPRs:
-			skipReason = store.SkipReasonForkDisabled
-		case !s.dockerAvailable():
-			skipReason = store.SkipReasonForkNoDocker
-		case strings.TrimSpace(settings.DefaultRuntime) == "":
-			skipReason = store.SkipReasonForkNoRuntime
-		}
+		skipReason = s.forkSkipReason(settings)
 		if skipReason != "" {
 			s.log.Info("webhook: fork will be skipped with a check",
 				"repo", ev.Repo, "sha", ev.SHA, "reason", skipReason)
@@ -211,6 +204,20 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Info("job queued", "job", job.ID, "repo", job.Repo, "sha", job.SHA, "event", job.Event)
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "queued", "job": job.ID})
+}
+
+// forkSkipReason is why a fork job may not run under the current settings, or ""
+// if it may. Every path that enqueues a fork job has to ask.
+func (s *Server) forkSkipReason(settings store.Settings) string {
+	switch {
+	case settings.SkipForkPRs:
+		return store.SkipReasonForkDisabled
+	case !s.dockerAvailable():
+		return store.SkipReasonForkNoDocker
+	case strings.TrimSpace(settings.DefaultRuntime) == "":
+		return store.SkipReasonForkNoRuntime
+	}
+	return ""
 }
 
 // cancelSuperseded cancels in-flight jobs for the same repo and ref on a
