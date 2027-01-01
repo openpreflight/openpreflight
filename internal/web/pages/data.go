@@ -151,8 +151,10 @@ func eventLabel(j store.Job) string {
 		return "push"
 	case "check_suite.rerequested", "check_run.rerequested":
 		return "re-run from GitHub"
-	case "manual.rerun":
+	case store.EventManualRerun:
 		return "re-run"
+	case store.EventManualRun:
+		return "run now"
 	case "":
 		return "—"
 	}

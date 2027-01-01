@@ -398,7 +398,8 @@ func (r *Runner) runJob(parent context.Context, job store.Job, settings store.Se
 
 	var token string
 	var checkNote string
-	if strings.TrimSpace(binding.Paths) != "" {
+	// The filter says which pushes to answer; a manual run was asked for by name.
+	if strings.TrimSpace(binding.Paths) != "" && job.Event != store.EventManualRun {
 		var err error
 		token, err = client.InstallationToken(ctx, job.InstallationID)
 		if err != nil {

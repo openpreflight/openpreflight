@@ -175,6 +175,12 @@ func (s *Server) rerunJob(w http.ResponseWriter, r *http.Request, _ store.User) 
 		s.fail(w, r, err)
 		return
 	}
+	// Running a manual run again is another manual run: as an ordinary re-run it
+	// would meet the path filter that the first one did not.
+	event := store.EventManualRerun
+	if old.Event == store.EventManualRun {
+		event = store.EventManualRun
+	}
 	job, err := s.store.EnqueueJob(store.JobInput{
 		BindingID:   binding.ID,
 		GitHubAppID: old.GitHubAppID,
@@ -182,7 +188,7 @@ func (s *Server) rerunJob(w http.ResponseWriter, r *http.Request, _ store.User) 
 		SHA:         old.SHA,
 		BaseSHA:     old.BaseSHA,
 		Ref:         old.Ref,
-		Event:       "manual.rerun",
+		Event:       event,
 		// No delivery id: this run is ours, not GitHub's, so it must not
 		// occupy a delivery's dedup slot.
 		InstallationID: old.InstallationID,

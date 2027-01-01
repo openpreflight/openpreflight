@@ -187,6 +187,18 @@ func NewGitHub(t *testing.T, root string) *GitHub {
 			"truncated": ok && stub.truncated,
 		})
 	})
+	mux.HandleFunc("GET /repos/{owner}/{repo}/branches/{branch}", func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("branch")
+		f.mu.Lock()
+		sha, ok := f.refs[name]
+		f.mu.Unlock()
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"message":"Branch not found"}`))
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"name": name, "commit": map[string]any{"sha": sha}})
+	})
 	// Anything else is a git request.
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, ".git/") {

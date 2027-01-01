@@ -68,12 +68,15 @@ templ Repo(p web.Page) {
 									No runs yet
 								}
 								@empty.Description() {
-									Push a commit, or re-run an existing one, and the Check Run appears here.
+									Push a commit, or use Run now, and the Check Run appears here.
 								}
 							}
 						}
 					}
 				</div>
+				if b.Enabled {
+					@repoRunNow(p, b)
+				}
 			}
 			@layouts.ListCard() {
 				@layouts.ListHead("Configuration", -1, "")
@@ -115,6 +118,18 @@ templ Repo(p web.Page) {
 			}
 		}
 	}
+}
+
+// repoRunNow runs the head of a branch without a push.
+templ repoRunNow(p web.Page, b store.RepoBinding) {
+	<form method="post" action={ templ.SafeURL("/api/v1/bindings/" + itoa64(b.ID) + "/run") } class="bg-muted/30 flex items-center gap-2 border-t px-4 py-3">
+		@layouts.CSRF(p.CSRFToken)
+		<label for="run_branch" class="sr-only">Branch to run</label>
+		@input.Input(input.Props{ID: "run_branch", Name: "branch", Type: "text", Class: "h-8 font-mono text-xs", Placeholder: "default branch", Attributes: templ.Attributes{"autocomplete": "off", "spellcheck": "false", "autocapitalize": "none"}})
+		@button.Button(button.Props{Type: button.TypeSubmit, Size: button.SizeSm}) {
+			Run now
+		}
+	</form>
 }
 
 // repoSecrets lists a repository's secrets by name and adds one. There is

@@ -10,8 +10,8 @@ import (
 	"github.com/openpreflight/openpreflight/internal/store"
 )
 
-// secretBinding loads the binding in the path, or answers and returns false.
-func (s *Server) secretBinding(w http.ResponseWriter, r *http.Request) (store.RepoBinding, bool) {
+// pathBinding loads the binding in the path, or answers and returns false.
+func (s *Server) pathBinding(w http.ResponseWriter, r *http.Request) (store.RepoBinding, bool) {
 	id, err := pathID(r)
 	if err != nil {
 		s.badRequest(w, r, err)
@@ -27,7 +27,7 @@ func (s *Server) secretBinding(w http.ResponseWriter, r *http.Request) (store.Re
 
 // listSecrets returns names only. No endpoint returns a value.
 func (s *Server) listSecrets(w http.ResponseWriter, r *http.Request, _ store.User) {
-	binding, ok := s.secretBinding(w, r)
+	binding, ok := s.pathBinding(w, r)
 	if !ok {
 		return
 	}
@@ -40,7 +40,7 @@ func (s *Server) listSecrets(w http.ResponseWriter, r *http.Request, _ store.Use
 }
 
 func (s *Server) setSecret(w http.ResponseWriter, r *http.Request, _ store.User) {
-	binding, ok := s.secretBinding(w, r)
+	binding, ok := s.pathBinding(w, r)
 	if !ok {
 		return
 	}
@@ -65,7 +65,7 @@ func (s *Server) setSecret(w http.ResponseWriter, r *http.Request, _ store.User)
 }
 
 func (s *Server) deleteSecret(w http.ResponseWriter, r *http.Request, _ store.User) {
-	binding, ok := s.secretBinding(w, r)
+	binding, ok := s.pathBinding(w, r)
 	if !ok {
 		return
 	}

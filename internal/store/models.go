@@ -118,6 +118,13 @@ const (
 	SkipReasonForkNoRuntime = "fork_no_runtime"
 )
 
+// Events of a job that a person started here. Every other event is GitHub's own
+// name and action, such as check_suite.requested.
+const (
+	EventManualRerun = "manual.rerun"
+	EventManualRun   = "manual.run"
+)
+
 // Job statuses. queued/in_progress are the in-flight set used for delivery
 // dedup; the rest are terminal.
 const (

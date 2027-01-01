@@ -158,6 +158,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/bindings/bulk", s.guard(s.bulkBindings))
 	mux.HandleFunc("POST /api/v1/bindings/{id}/toggle", s.guard(s.toggleBinding))
 	mux.HandleFunc("POST /api/v1/bindings/{id}/resolve", s.guard(s.resolveBindingAPI))
+	mux.HandleFunc("POST /api/v1/bindings/{id}/run", s.guard(s.runBinding))
 	mux.HandleFunc("GET /api/v1/bindings/{id}/secrets", s.guard(s.listSecrets))
 	mux.HandleFunc("PUT /api/v1/bindings/{id}/secrets", s.guard(s.setSecret))
 	mux.HandleFunc("POST /api/v1/bindings/{id}/secrets", s.guard(s.setSecret))

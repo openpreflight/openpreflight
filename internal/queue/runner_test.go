@@ -292,6 +292,21 @@ func TestRunnerSkipsWhenNoPathMatches(t *testing.T) {
 	}
 }
 
+func TestRunnerIgnoresThePathFilterForAManualRun(t *testing.T) {
+	h := newHarness(t)
+	sha := testsupport.NewRepo(t, h.repos, "acme/api", map[string]string{".ci.yml": "test: echo testing\n"})
+	h.github.SetCommitFiles(sha, []map[string]any{{"filename": "backend/main.go"}}, false)
+	b := h.binding(t, store.BindingInput{Repo: "acme/api", Enabled: true, Paths: "frontend/**"})
+
+	job := h.runOne(t, store.JobInput{
+		BindingID: b.ID, GitHubAppID: h.app.ID, Repo: "acme/api", SHA: sha, InstallationID: 101,
+		Event: store.EventManualRun,
+	})
+	if job.Status != store.JobSuccess {
+		t.Fatalf("a manual run met the path filter: %q %q", job.Status, job.SkipReason)
+	}
+}
+
 func TestRunnerRunsWhenAPathMatches(t *testing.T) {
 	h := newHarness(t)
 	sha := testsupport.NewRepo(t, h.repos, "acme/api", map[string]string{

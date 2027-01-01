@@ -20,6 +20,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Limits for a Docker job.** Settings → Runner sets how much memory, CPU and
   how many processes one job may use, so a bad build cannot take the server
   down. Memory and CPU are off until you set them.
+- **Run now.** Run the newest commit of a branch without a push, from the
+  repository page or with `POST /api/v1/bindings/{id}/run`. It ignores the
+  branch list and the path filter, and it takes a branch only, so a fork's
+  commit cannot run this way.
 
 ### Upgrade
 
