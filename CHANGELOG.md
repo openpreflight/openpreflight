@@ -38,14 +38,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   rest. Fork pull requests neither read nor write it. Settings → Runner limits
   its size, 2 GiB unless you change it.
 
+### Changed
+
+- **A Docker job can have at most 4096 processes.** There was no limit before,
+  so a fork bomb in one job could take the server down. This applies to
+  existing servers from the first start. Normal builds stay far below it; a job
+  that reaches it fails with errors such as `Resource temporarily unavailable`.
+  Change it in Settings → Runner (`job_pids_limit`), where 0 turns it off. Jobs
+  that run as a process on the server are not affected.
+
 ### Upgrade
 
-Migrations run on first boot. `0012_binding_secrets` adds a table,
-`0013_job_limits` adds three settings, `0014_webhook_log` adds columns to the
-deliveries table, `0015_failure_webhook` adds a setting, `0016_api_tokens` adds a table, and `0017_dependency_cache` adds two settings.
-No configuration change is needed. A
-Docker job may now have at most 4096 processes; set `job_pids_limit` to 0 to
-turn that off.
+No configuration change is needed, unless a Docker job needs more than 4096
+processes at once: then raise `job_pids_limit`, or set it to 0.
+
+Migrations run on first boot:
+
+- `0012_binding_secrets` and `0016_api_tokens` each add a table.
+- `0013_job_limits`, `0014_webhook_log`, `0015_failure_webhook` and
+  `0017_dependency_cache` add columns.
 
 ## [2.5.1] - 2027-01-01
 
