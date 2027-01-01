@@ -17,6 +17,9 @@ type Settings struct {
 	LogRetentionDays      int    `json:"log_retention_days"`
 	SkipForkPRs           bool   `json:"skip_fork_prs"`
 	DefaultRuntime        string `json:"default_runtime"`
+	// DockerOnly keeps every job off this host: one with no runtime: gets
+	// DefaultRuntime, and fails if that is empty or Docker is not reachable.
+	DockerOnly bool `json:"docker_only"`
 	// What one Docker job may use; 0 is no limit. A job that runs as a process
 	// on the host has no limits.
 	JobMemoryMB  int     `json:"job_memory_mb"`

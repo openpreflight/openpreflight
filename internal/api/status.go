@@ -179,13 +179,20 @@ func (s *Server) statusWorker(settings store.Settings) health.Component {
 
 func (s *Server) statusDocker(settings store.Settings) health.Component {
 	if s.dockerAvailable() {
-		return health.Component{Name: "Docker", State: health.StateOK, Detail: "engine reachable"}
+		detail := "engine reachable, and every job runs in a container"
+		if !settings.DockerOnly {
+			detail = "engine reachable; a job with no runtime: still runs as a process on this server (docker_only is off)"
+		}
+		return health.Component{Name: "Docker", State: health.StateOK, Detail: detail}
 	}
 	// Whether an engine is *required* is not fully knowable from here: any
 	// repository's pipeline file can ask for a runtime, and that file lives in
 	// a commit we have not seen. So this is a warning when the configuration
 	// needs one, and still a note when it does not.
 	needs := []string{}
+	if settings.DockerOnly {
+		needs = append(needs, "docker_only is on, so every job needs one")
+	}
 	if strings.TrimSpace(settings.DefaultRuntime) != "" {
 		needs = append(needs, "default_runtime is set")
 	}

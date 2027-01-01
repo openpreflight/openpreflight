@@ -1672,3 +1672,48 @@ func TestSettingsJobLimits(t *testing.T) {
 		t.Fatalf("0 should turn a limit off: %d %v %d", m, c, p)
 	}
 }
+
+func TestDockerOnlySetting(t *testing.T) {
+	ts := newTestServer(t)
+	docker := false
+	ts.dockerOK = func() bool { return docker }
+	token := ts.login(t)
+	patch := func(body string, want int, on bool) {
+		t.Helper()
+		rec := ts.authed(t, token, http.MethodPatch, "/api/v1/settings", body)
+		settings, err := ts.store.Settings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != want || settings.DockerOnly != on {
+			t.Fatalf("%s: status %d, docker_only %v: %s", body, rec.Code, settings.DockerOnly, rec.Body.String())
+		}
+	}
+	patch(`{"docker_only":true,"default_runtime":"node:24"}`, http.StatusBadRequest, false)
+	docker = true
+	patch(`{"docker_only":true}`, http.StatusBadRequest, false)
+	patch(`{"docker_only":true,"default_runtime":"node:24"}`, http.StatusOK, true)
+	// Every job would fail without the image.
+	patch(`{"default_runtime":""}`, http.StatusBadRequest, true)
+	// An engine that is down now must not block another setting.
+	docker = false
+	patch(`{"log_retention_days":7}`, http.StatusOK, true)
+
+	// The form of another settings page leaves it alone; on the runner page a
+	// box that is not ticked turns it off.
+	session, csrf := ts.cookieAuth(t)
+	post := func(form string, on bool) {
+		t.Helper()
+		rec := ts.do(htmlForm(http.MethodPost, "/api/v1/settings", form+"&csrf="+csrf, session, csrf))
+		settings, err := ts.store.Settings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != http.StatusSeeOther || settings.DockerOnly != on {
+			t.Fatalf("%s: status %d, docker_only %v", form, rec.Code, settings.DockerOnly)
+		}
+	}
+	post("default_check_name=openpreflight&next=/settings", true)
+	post("max_concurrent_jobs=1&skip_fork_prs=1&docker_only=1&default_runtime=node:24&next=/settings/runner", true)
+	post("max_concurrent_jobs=1&skip_fork_prs=1&default_runtime=node:24&next=/settings/runner", false)
+}

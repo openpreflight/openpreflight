@@ -5,8 +5,10 @@ package queue
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -1148,5 +1150,57 @@ func TestRunnerKeepsSecretsFromForks(t *testing.T) {
 		if want := !fork; (len(got) == 1) != want {
 			t.Errorf("fork %v: secrets %q", fork, got)
 		}
+	}
+}
+
+// With docker_only on, no command of a job may run on this host: that is the
+// whole setting. The fake docker records what it is asked to run and runs
+// nothing, so a file made by the step would mean it ran here.
+func TestRunnerDockerOnlyRunsNothingOnTheHost(t *testing.T) {
+	for _, tc := range []struct {
+		name, runtime, info string
+		conclusion, log     string
+		docker              bool
+	}{
+		{"default image", "node:24", "exit 0", "success", "runtime node:24 via docker", true},
+		{"engine down", "node:24", "exit 1", "failure", "the engine is not reachable", false},
+		{"no image", "", "exit 0", "failure", "default_runtime is empty", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			dir := t.TempDir()
+			ran, asked := filepath.Join(dir, "ran"), filepath.Join(dir, "asked")
+			fake := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = info ]; then %s; fi\necho \"$@\" >> %s\n", tc.info, asked)
+			if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(fake), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+			settings, err := h.store.Settings()
+			if err != nil {
+				t.Fatal(err)
+			}
+			settings.DockerOnly, settings.DefaultRuntime = true, tc.runtime
+			if err := h.store.SaveSettings(settings); err != nil {
+				t.Fatal(err)
+			}
+			sha := testsupport.NewRepo(t, h.repos, "acme/api", map[string]string{".ci.yml": "test: touch " + ran + "\n"})
+			b := h.binding(t, store.BindingInput{Repo: "acme/api", Enabled: true})
+			job := h.runOne(t, store.JobInput{
+				BindingID: b.ID, GitHubAppID: h.app.ID, Repo: "acme/api", SHA: sha, InstallationID: 101,
+			})
+			if _, err := os.Stat(ran); err == nil {
+				t.Fatal("the step ran on the host")
+			}
+			body, _ := logs.Read(h.cfg.LogDir(), job.ID)
+			if !strings.Contains(body, tc.log) {
+				t.Fatalf("log:\n%s", body)
+			}
+			h.wantCompleted(t, tc.conclusion)
+			args, _ := os.ReadFile(asked)
+			if got := strings.Contains(string(args), " node:24 /bin/sh -c touch "+ran); got != tc.docker {
+				t.Fatalf("docker was asked: %q", args)
+			}
+		})
 	}
 }

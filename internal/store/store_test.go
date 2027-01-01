@@ -56,6 +56,10 @@ func TestSettingsSeedAndSave(t *testing.T) {
 	}
 	got.PublicBaseURL = "https://ci.example.com"
 	got.LogRetentionDays = 3
+	if got.DockerOnly {
+		t.Fatal("docker_only must be off until an operator turns it on")
+	}
+	got.DockerOnly = true
 	if err := st.SaveSettings(got); err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +72,7 @@ func TestSettingsSeedAndSave(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again.PublicBaseURL != "https://ci.example.com" || again.LogRetentionDays != 3 {
+	if again.PublicBaseURL != "https://ci.example.com" || again.LogRetentionDays != 3 || !again.DockerOnly {
 		t.Fatalf("settings did not persist: %+v", again)
 	}
 }

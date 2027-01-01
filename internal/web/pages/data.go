@@ -31,7 +31,7 @@ func settingsURLHint() string {
 }
 
 func dockerHint(ok bool, host string) string {
-	s := "Used when a pipeline sets runtime:, and required to run fork PRs. Docker is "
+	s := "For fork pull requests, and with the switch below for every job whose pipeline sets no runtime:. Docker is "
 	if ok {
 		s += "reachable"
 	} else {
@@ -41,6 +41,13 @@ func dockerHint(ok bool, host string) string {
 		s += " (" + host + ")"
 	}
 	return s + "."
+}
+
+func dockerOnlyHint(on bool) string {
+	if on {
+		return "A job with no runtime: uses the default runtime. If Docker is not reachable, the job fails."
+	}
+	return "Off: a job with no runtime: runs as a process on this server. It can read the server's database and use its Docker engine."
 }
 
 func asMap(data any) map[string]any {

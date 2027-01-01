@@ -275,6 +275,12 @@ CREATE TABLE api_tokens (
 ALTER TABLE repo_bindings ADD COLUMN cache INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE settings ADD COLUMN repo_cache_mb INTEGER NOT NULL DEFAULT 2048;
 `},
+
+	// 0018: run every job in a container. Off: on would fail the jobs of every
+	// install that has no Docker engine or no default_runtime.
+	{"0018_docker_only", `
+ALTER TABLE settings ADD COLUMN docker_only INTEGER NOT NULL DEFAULT 0;
+`},
 }
 
 func (s *Store) migrate() error {

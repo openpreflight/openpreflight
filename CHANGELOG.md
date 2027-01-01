@@ -12,6 +12,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   commit now gets its Check Run right away, with the status `queued`. Before,
   GitHub showed nothing until the job started. The job uses the same Check Run
   when it starts, and a job cancelled while it waits completes it.
+- **Run every job in Docker.** A job with no `runtime:` runs as a process on the
+  server, where its code, or a package it installs, can read the server's
+  database and use its Docker engine. Settings → Runner → **Run every job in
+  Docker** (`docker_only`) gives such a job the image in `default_runtime`. If
+  Docker is not reachable, the job fails and does not run on the server. It is
+  off until you turn it on, and recommended for every server with Docker.
 - **Secrets for a repository's jobs.** Set them on the repository page or with
   `PUT /api/v1/bindings/{id}/secrets`; each one is an environment variable in
   every step. Values are encrypted in the database, cannot be read back, show
@@ -55,8 +61,8 @@ processes at once: then raise `job_pids_limit`, or set it to 0.
 Migrations run on first boot:
 
 - `0012_binding_secrets` and `0016_api_tokens` each add a table.
-- `0013_job_limits`, `0014_webhook_log`, `0015_failure_webhook` and
-  `0017_dependency_cache` add columns.
+- `0013_job_limits`, `0014_webhook_log`, `0015_failure_webhook`,
+  `0017_dependency_cache` and `0018_docker_only` add columns.
 
 ## [2.5.1] - 2027-01-01
 

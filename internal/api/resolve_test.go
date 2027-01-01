@@ -370,3 +370,28 @@ func TestResolveUnknownBindingRedirects(t *testing.T) {
 		t.Fatalf("status %d want 303", rec.Code)
 	}
 }
+
+func TestResolveShowsTheImageOfDockerOnly(t *testing.T) {
+	h := newResolveHarness(t)
+	b, _ := h.seed(t, map[string]string{".ci.yml": "test: npm test\n"}, store.BindingInput{})
+	set := func(image string) {
+		t.Helper()
+		settings, err := h.store.Settings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings.DockerOnly, settings.DefaultRuntime = true, image
+		if err := h.store.SaveSettings(settings); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set("node:24")
+	if res := h.resolve(t, b.ID, "main"); res.Decision != pipeline.DecisionRun || res.Executor != "docker: node:24" {
+		t.Fatalf("decision %q executor %q", res.Decision, res.Executor)
+	}
+	set("")
+	if res := h.resolve(t, b.ID, "main"); res.Decision != pipeline.DecisionFail ||
+		!strings.Contains(strings.Join(res.Errors, " "), "default_runtime is empty") {
+		t.Fatalf("decision %q errors %q", res.Decision, res.Errors)
+	}
+}

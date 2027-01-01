@@ -537,6 +537,7 @@ func (r *Runner) runJob(parent context.Context, job store.Job, settings store.Se
 		DefaultTimeout:       timeout,
 		DefaultTimeoutSource: pipeline.Layer(binding.TimeoutSeconds > 0, settings.DefaultTimeoutSeconds > 0),
 		DefaultRuntime:       settings.DefaultRuntime,
+		DockerOnly:           settings.DockerOnly,
 		IsFork:               job.IsFork,
 	})
 	if errors.Is(err, pipeline.ErrNothingToRun) {
@@ -573,8 +574,9 @@ func (r *Runner) runJob(parent context.Context, job store.Job, settings store.Se
 	if plan.FileWarning != "" {
 		checkNote = strings.TrimSpace(checkNote + "\n\n**Warning:** " + plan.FileWarning)
 	}
-	// plan.Runtime already includes the fork fallback to settings.default_runtime,
-	// applied inside Resolve so that it carries an origin like every other value.
+	// plan.Runtime already includes the fallback to settings.default_runtime (for
+	// a fork, or with docker_only), applied inside Resolve so that it carries an
+	// origin like every other value.
 	image := strings.TrimSpace(plan.Runtime)
 	// The webhook and Re-run refuse a fork with no image to run in, but
 	// default_runtime can be cleared while the job is queued. Fork code never

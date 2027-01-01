@@ -65,15 +65,19 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, _ store.U
 		if in.Has("skip_fork_prs") {
 			next.SkipForkPRs = in.Bool("skip_fork_prs")
 		}
+		if in.Has("docker_only") {
+			next.DockerOnly = in.Bool("docker_only")
+		}
 		if in.Has("default_runtime") {
 			next.DefaultRuntime = strings.TrimSpace(in.Str("default_runtime"))
 		}
 	} else {
 		// HTML forms are split by section. Only the runner form posts
-		// skip_fork_prs; an unchecked box is absent, so the runner form is
-		// detected via max_concurrent_jobs.
+		// skip_fork_prs and docker_only; an unchecked box is absent, so the
+		// runner form is detected via max_concurrent_jobs.
 		if in.Has("max_concurrent_jobs") {
 			next.SkipForkPRs = in.Bool("skip_fork_prs")
+			next.DockerOnly = in.Bool("docker_only")
 		}
 		if in.Has("default_runtime") {
 			next.DefaultRuntime = strings.TrimSpace(in.Str("default_runtime"))
@@ -111,6 +115,18 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request, _ store.U
 		}
 		if !s.dockerAvailable() {
 			s.badRequest(w, r, errors.New("fork pull requests require a working Docker executor"))
+			return
+		}
+	}
+	if next.DockerOnly {
+		if next.DefaultRuntime == "" {
+			s.badRequest(w, r, errors.New("default_runtime is required to run every job in Docker"))
+			return
+		}
+		// Only when it is turned on: an engine that is down later must not
+		// block a change to some other setting.
+		if !current.DockerOnly && !s.dockerAvailable() {
+			s.badRequest(w, r, errors.New("running every job in Docker requires a working Docker engine"))
 			return
 		}
 	}
