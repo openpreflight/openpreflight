@@ -215,6 +215,21 @@ WHERE event = 'manual.rerun' AND is_fork = 0 AND EXISTS (
 	SELECT 1 FROM jobs o WHERE o.github_app_id = jobs.github_app_id
 		AND o.repo = jobs.repo AND o.sha = jobs.sha AND o.is_fork = 1);
 `},
+
+	// 0012: environment variables for a repository's jobs, sealed like every
+	// other secret. A table, not a JSON column, so one can be replaced without
+	// decrypting the rest, and removing the binding removes them.
+	{"0012_binding_secrets", `
+CREATE TABLE binding_secrets (
+	id         INTEGER PRIMARY KEY,
+	binding_id INTEGER NOT NULL REFERENCES repo_bindings(id) ON DELETE CASCADE,
+	name       TEXT    NOT NULL,
+	value_enc  TEXT    NOT NULL,
+	created_at TEXT    NOT NULL,
+	updated_at TEXT    NOT NULL,
+	UNIQUE (binding_id, name)
+);
+`},
 }
 
 func (s *Store) migrate() error {

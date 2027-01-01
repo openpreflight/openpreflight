@@ -1084,3 +1084,54 @@ func TestRunnerGivesUpOnAJobThatKeepsBeingInterrupted(t *testing.T) {
 	}
 	h.wantCompleted(t, "failure")
 }
+
+func TestRunnerGivesSecretsToTheJobAndMasksThem(t *testing.T) {
+	h := newHarness(t)
+	sha := testsupport.NewRepo(t, h.repos, "acme/api", map[string]string{
+		".ci.yml": "test: test \"$API_TOKEN\" = s3cret-token && echo token=$API_TOKEN\n",
+	})
+	b := h.binding(t, store.BindingInput{Repo: "acme/api", Enabled: true})
+	if err := h.store.SetBindingSecret(b.ID, "API_TOKEN", "s3cret-token"); err != nil {
+		t.Fatal(err)
+	}
+	job := h.runOne(t, store.JobInput{
+		BindingID: b.ID, GitHubAppID: h.app.ID, Repo: "acme/api", SHA: sha, InstallationID: 101,
+	})
+	body, err := logs.Read(h.cfg.LogDir(), job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.Status != store.JobSuccess || !strings.Contains(body, "token=***") {
+		t.Fatalf("status %q\n%s", job.Status, body)
+	}
+	sent, _ := json.Marshal(h.github.CompletedCheckRuns())
+	if !strings.Contains(string(sent), "token=***") {
+		t.Fatalf("the Check Run should carry the masked log: %s", sent)
+	}
+	// The command in .ci.yml names the value itself; only output is the leak.
+	if strings.Contains(strings.ReplaceAll(string(sent)+body, "= s3cret-token", ""), "s3cret-token") {
+		t.Fatalf("the secret leaked:\n%s\n%s", sent, body)
+	}
+}
+
+func TestRunnerKeepsSecretsFromForks(t *testing.T) {
+	h := newHarness(t)
+	b := h.binding(t, store.BindingInput{Repo: "acme/api", Enabled: true})
+	if err := h.store.SetBindingSecret(b.ID, "API_TOKEN", "s3cret-token"); err != nil {
+		t.Fatal(err)
+	}
+	for _, fork := range []bool{false, true} {
+		w, err := logs.Create(t.TempDir(), "job", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := h.runner.jobSecrets(store.Job{IsFork: fork}, b, w)
+		w.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := !fork; (len(got) == 1) != want {
+			t.Errorf("fork %v: secrets %q", fork, got)
+		}
+	}
+}

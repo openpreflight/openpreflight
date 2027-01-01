@@ -485,6 +485,9 @@ func bindingOf(m map[string]any) store.RepoBinding { return get[store.RepoBindin
 func bindingKeyOf(m map[string]any, key string) store.RepoBinding {
 	return get[store.RepoBinding](m, key)
 }
+func secretsOf(m map[string]any) []store.BindingSecret {
+	return get[[]store.BindingSecret](m, "Secrets")
+}
 func jobOf(m map[string]any) store.Job { return get[store.Job](m, "Job") }
 func stepsOf(m map[string]any) []executor.Result {
 	return get[[]executor.Result](m, "Steps")

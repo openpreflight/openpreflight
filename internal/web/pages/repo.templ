@@ -1,10 +1,13 @@
 package pages
 
 import (
+	"github.com/openpreflight/openpreflight/internal/store"
 	"github.com/openpreflight/openpreflight/internal/web"
 	"github.com/openpreflight/openpreflight/internal/web/components/button"
 	"github.com/openpreflight/openpreflight/internal/web/components/empty"
 	"github.com/openpreflight/openpreflight/internal/web/components/icon"
+	"github.com/openpreflight/openpreflight/internal/web/components/input"
+	"github.com/openpreflight/openpreflight/internal/web/components/textarea"
 	"github.com/openpreflight/openpreflight/internal/web/layouts"
 )
 
@@ -98,6 +101,7 @@ templ Repo(p web.Page) {
 				</div>
 			}
 		</div>
+		@repoSecrets(p, b, secretsOf(m))
 		@layouts.ListCard() {
 			@layouts.ListHead("Recent runs", len(jobs), "") {
 				@button.Button(button.Props{Href: "/jobs?repo=" + b.Repo, Variant: button.VariantLink, Size: button.SizeSm, Class: "h-auto px-0"}) {
@@ -110,5 +114,43 @@ templ Repo(p web.Page) {
 				<p class="text-muted-foreground px-4 py-8 text-center text-sm">No runs yet.</p>
 			}
 		}
+	}
+}
+
+// repoSecrets lists a repository's secrets by name and adds one. There is
+// nothing to reveal: the server does not send a value back.
+templ repoSecrets(p web.Page, b store.RepoBinding, secrets []store.BindingSecret) {
+	@layouts.ListCard() {
+		@layouts.ListHead("Secrets", len(secrets), "Environment variables for this repository's jobs. Values are encrypted, hidden in logs, and never given to fork pull requests.")
+		if len(secrets) > 0 {
+			@layouts.List() {
+				for _, s := range secrets {
+					<li class={ layouts.RowClass }>
+						<span class="min-w-0 font-mono text-sm break-all">{ s.Name }</span>
+						<span class="text-muted-foreground text-xs">Updated { web.Ago(s.UpdatedAt) }</span>
+						@layouts.Confirm(layouts.ConfirmProps{
+							ID:          "del-secret-" + s.Name,
+							Token:       p.CSRFToken,
+							Action:      "/api/v1/bindings/" + itoa64(b.ID) + "/secrets/" + s.Name + "/delete",
+							Trigger:     "Remove",
+							Title:       "Remove " + s.Name + "?",
+							Description: "Jobs that start from now on do not get it. The value cannot be recovered.",
+						})
+					</li>
+				}
+			}
+		}
+		<form method="post" action={ templ.SafeURL("/api/v1/bindings/" + itoa64(b.ID) + "/secrets") } autocomplete="off">
+			@layouts.CSRF(p.CSRFToken)
+			<div class="divide-y">
+				@fieldRow("secret_name", "Name", "For example NPM_TOKEN. A name that exists is replaced.") {
+					@input.Input(input.Props{ID: "secret_name", Name: "name", Type: "text", Class: "font-mono", Required: true, Placeholder: "NPM_TOKEN", Attributes: templ.Attributes{"autocomplete": "off", "spellcheck": "false", "autocapitalize": "none", "pattern": "[A-Za-z_][A-Za-z0-9_]*"}})
+				}
+				@fieldRow("secret_value", "Value", "It cannot be shown again after you save it.") {
+					@textarea.Textarea(textarea.Props{ID: "secret_value", Name: "value", Class: "font-mono text-xs", Rows: 2, Attributes: templ.Attributes{"required": true, "autocomplete": "off", "spellcheck": "false"}})
+				}
+			</div>
+			@settingsSave("Save secret")
+		</form>
 	}
 }

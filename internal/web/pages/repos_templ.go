@@ -996,7 +996,7 @@ func bindingRowItem(p web.Page, row bindingRow) templ.Component {
 				Trigger:     "Remove",
 				MenuItem:    true,
 				Title:       "Remove " + row.Binding.Repo + "?",
-				Description: "The repo stops being checked. Its past runs stay in Jobs.",
+				Description: "The repo stops being checked and its secrets are deleted. Its past runs stay in Jobs.",
 			}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err

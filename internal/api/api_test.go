@@ -1582,3 +1582,55 @@ func TestNewAppURL(t *testing.T) {
 		t.Fatal("bad org name accepted")
 	}
 }
+
+func TestSecretsAPINeverReturnsAValue(t *testing.T) {
+	ts := newTestServer(t)
+	token := ts.login(t)
+	b, err := ts.store.UpsertBinding(store.BindingInput{GitHubAppID: ts.app.ID, Repo: "acme/api", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v1/bindings/" + itoa(b.ID) + "/secrets"
+	var seen strings.Builder
+	call := func(method, path, body string, want int) {
+		t.Helper()
+		rec := ts.authed(t, token, method, path, body)
+		if rec.Code != want {
+			t.Fatalf("%s %s: %d %s", method, path, rec.Code, rec.Body.String())
+		}
+		seen.WriteString(rec.Body.String())
+	}
+	call(http.MethodPut, path, `{"name":"NPM_TOKEN","value":"s3cret-token"}`, http.StatusOK)
+	call(http.MethodGet, path, "", http.StatusOK)
+	call(http.MethodGet, "/api/v1/bindings", "", http.StatusOK)
+	if !strings.Contains(seen.String(), "NPM_TOKEN") {
+		t.Fatalf("the name should be listed: %s", seen.String())
+	}
+	seen.WriteString(authedHTML(t, ts, token, "/repos/"+itoa(b.ID)))
+	if strings.Contains(seen.String(), "s3cret") {
+		t.Fatal("a response carries the value")
+	}
+	call(http.MethodPut, path, `{"name":"PATH","value":"/tmp"}`, http.StatusBadRequest)
+	call(http.MethodPut, "/api/v1/bindings/999/secrets", `{"name":"A","value":"b"}`, http.StatusNotFound)
+	call(http.MethodDelete, path+"/NPM_TOKEN", "", http.StatusOK)
+	call(http.MethodDelete, path+"/NPM_TOKEN", "", http.StatusNotFound)
+}
+
+// A browser sends a textarea's line ends as CRLF, which breaks a pasted key.
+func TestSecretFormKeepsUnixLineEnds(t *testing.T) {
+	ts := newTestServer(t)
+	session, csrf := ts.cookieAuth(t)
+	b, err := ts.store.UpsertBinding(store.BindingInput{GitHubAppID: ts.app.ID, Repo: "acme/api", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := ts.do(htmlForm(http.MethodPost, "/api/v1/bindings/"+itoa(b.ID)+"/secrets",
+		"csrf="+csrf+"&name=KEY&value=line1%0D%0Aline2%0D%0A", session, csrf))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/repos/"+itoa(b.ID) {
+		t.Fatalf("%d to %q", rec.Code, rec.Header().Get("Location"))
+	}
+	got, err := ts.store.DecryptBindingSecrets(b.ID)
+	if err != nil || len(got) != 1 || got[0].Value != "line1\nline2\n" {
+		t.Fatalf("stored %+v, err %v", got, err)
+	}
+}

@@ -212,3 +212,23 @@ exit 1
 type ioDiscard struct{}
 
 func (ioDiscard) Write(p []byte) (int, error) { return len(p), nil }
+
+// A command line is readable by every process on the host, so a secret's value
+// must reach docker through the environment and only its name through argv.
+func TestDockerRunKeepsSecretsOffTheCommandLine(t *testing.T) {
+	bin := writeFakeDocker(t, `echo "argv: $*"; echo "env: $NPM_TOKEN"`)
+	var out strings.Builder
+	res := Docker{Bin: bin, Image: "node:24"}.Run(context.Background(), Step{
+		Name: "test", Command: "true", Dir: t.TempDir(), Secrets: []string{"NPM_TOKEN=s3cret=token"},
+	}, &out)
+	if !res.OK() {
+		t.Fatalf("result: %+v", res)
+	}
+	argv, env, _ := strings.Cut(out.String(), "env: ")
+	if strings.Contains(argv, "s3cret") || !strings.Contains(argv, "--env NPM_TOKEN ") {
+		t.Fatalf("argv: %s", argv)
+	}
+	if strings.TrimSpace(env) != "s3cret=token" {
+		t.Fatalf("docker's environment has %q", env)
+	}
+}

@@ -616,6 +616,15 @@ func (r *Runner) runJob(parent context.Context, job store.Job, settings store.Se
 		defer cancel()
 		w.Printf("timeout from %s: %s\n", plan.Source, plan.Timeout)
 	}
+
+	secrets, err := r.jobSecrets(job, binding, w)
+	if err != nil {
+		msg := fmt.Sprintf("could not read the repository's secrets: %v", err)
+		w.Printf("%s\n", msg)
+		r.fail(job, nil, "", msg)
+		complete("failure", nil, msg)
+		return err
+	}
 	w.Printf("\n")
 
 	env := executor.BaseEnv(ws.Root, map[string]string{
@@ -640,6 +649,7 @@ func (r *Runner) runJob(parent context.Context, job store.Job, settings store.Se
 			Command: step.Command,
 			Dir:     ws.Repo,
 			Env:     env,
+			Secrets: secrets,
 		}, w)
 		results = append(results, res)
 		w.Printf("\n--- %s: %s in %s ---\n", step.Name, outcome(res), res.Duration.Round(time.Millisecond))
@@ -706,6 +716,30 @@ func (r *Runner) completeLater(client *githubapp.Client, job store.Job, in githu
 		}
 		r.log.Error("gave up on the check run: GitHub did not take it for hours", "job", job.ID)
 	}()
+}
+
+// jobSecrets returns the repository's secrets as NAME=value and has w mask them.
+// A fork gets none: its code could send them anywhere.
+func (r *Runner) jobSecrets(job store.Job, binding store.RepoBinding, w *logs.Writer) ([]string, error) {
+	if binding.ID == 0 {
+		return nil, nil
+	}
+	values, err := r.store.DecryptBindingSecrets(binding.ID)
+	if err != nil || len(values) == 0 {
+		return nil, err
+	}
+	if job.IsFork {
+		w.Printf("secrets: not given to a fork pull request\n")
+		return nil, nil
+	}
+	var env, mask []string
+	for _, v := range values {
+		env = append(env, v.Name+"="+v.Value)
+		mask = append(mask, v.Value)
+	}
+	w.Mask(mask)
+	w.Printf("secrets: %d set for this repository\n", len(env))
+	return env, nil
 }
 
 // fail records a terminal error that is ours, not the build's.

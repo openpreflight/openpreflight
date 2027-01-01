@@ -165,7 +165,7 @@ templ bindingRowItem(p web.Page, row bindingRow) {
 					Trigger:     "Remove",
 					MenuItem:    true,
 					Title:       "Remove " + row.Binding.Repo + "?",
-					Description: "The repo stops being checked. Its past runs stay in Jobs.",
+					Description: "The repo stops being checked and its secrets are deleted. Its past runs stay in Jobs.",
 				})
 			}
 		</div>

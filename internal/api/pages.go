@@ -332,8 +332,14 @@ func (s *Server) pageRepo(w http.ResponseWriter, r *http.Request, user store.Use
 	if len(jobs) > 0 {
 		last = jobs[0]
 	}
+	secrets, err := s.store.ListBindingSecrets(binding.ID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	p := s.page(w, r, &user, binding.Repo, "repos", map[string]any{
 		"Binding": binding,
+		"Secrets": secrets,
 		"Jobs":    jobs,
 		"Job":     last,
 	})

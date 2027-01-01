@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -24,6 +25,9 @@ type Step struct {
 	// scratch; nothing from the server process leaks in except what BaseEnv
 	// deliberately keeps.
 	Env []string
+	// Secrets are NAME=value too, kept apart so that the Docker executor can
+	// keep the values off a command line.
+	Secrets []string
 }
 
 // Result is the outcome of one step.
@@ -76,7 +80,7 @@ func (Process) Run(ctx context.Context, step Step, out io.Writer) Result {
 
 	cmd := exec.Command("/bin/sh", "-c", step.Command)
 	cmd.Dir = step.Dir
-	cmd.Env = step.Env
+	cmd.Env = slices.Concat(step.Env, step.Secrets)
 	cmd.Stdout = out
 	cmd.Stderr = out
 	cmd.Stdin = nil

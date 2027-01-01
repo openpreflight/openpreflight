@@ -158,6 +158,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/bindings/bulk", s.guard(s.bulkBindings))
 	mux.HandleFunc("POST /api/v1/bindings/{id}/toggle", s.guard(s.toggleBinding))
 	mux.HandleFunc("POST /api/v1/bindings/{id}/resolve", s.guard(s.resolveBindingAPI))
+	mux.HandleFunc("GET /api/v1/bindings/{id}/secrets", s.guard(s.listSecrets))
+	mux.HandleFunc("PUT /api/v1/bindings/{id}/secrets", s.guard(s.setSecret))
+	mux.HandleFunc("POST /api/v1/bindings/{id}/secrets", s.guard(s.setSecret))
+	mux.HandleFunc("DELETE /api/v1/bindings/{id}/secrets/{name}", s.guard(s.deleteSecret))
+	mux.HandleFunc("POST /api/v1/bindings/{id}/secrets/{name}/delete", s.guard(s.deleteSecret))
 	mux.HandleFunc("DELETE /api/v1/bindings/{id}", s.guard(s.deleteBinding))
 	mux.HandleFunc("POST /api/v1/bindings/{id}/delete", s.guard(s.deleteBinding))
 
@@ -448,6 +453,16 @@ func (in *input) Str(key string) string {
 		return ""
 	}
 	return strings.TrimSpace(in.form.Get(key))
+}
+
+// Raw returns a string exactly as sent. Str trims, which would corrupt a value
+// whose spaces or final newline matter.
+func (in *input) Raw(key string) string {
+	if in.json != nil {
+		v, _ := in.json[key].(string)
+		return v
+	}
+	return in.form.Get(key)
 }
 
 // Has reports whether the key was supplied at all, which is how PATCH tells

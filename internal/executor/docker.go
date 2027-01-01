@@ -132,6 +132,13 @@ func (d Docker) Run(ctx context.Context, step Step, out io.Writer) Result {
 		}
 		args = append(args, "--env", key+"="+val)
 	}
+	// Name only: docker reads the value from its own environment. NAME=value
+	// here would show every secret to anyone who can run ps.
+	for _, kv := range step.Secrets {
+		if key, _, ok := strings.Cut(kv, "="); ok && key != "" {
+			args = append(args, "--env", key)
+		}
+	}
 	// The container id is written here so cancellation can remove the container
 	// engine-side. Killing the `docker run` client does not stop the container
 	// it started, so without this a cancelled job keeps building.
@@ -155,7 +162,7 @@ func (d Docker) Run(ctx context.Context, step Step, out io.Writer) Result {
 	// inherited. This mirrors Process.Run — own process group, explicit kill,
 	// bounded wait — so the two executors cannot drift apart again.
 	cmd := exec.Command(d.bin(), args...)
-	cmd.Env = d.cmdEnv()
+	cmd.Env = append(d.cmdEnv(), step.Secrets...)
 	cmd.Stdout = out
 	cmd.Stderr = out
 	cmd.Stdin = nil

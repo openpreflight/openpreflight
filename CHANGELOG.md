@@ -12,10 +12,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   commit now gets its Check Run right away, with the status `queued`. Before,
   GitHub showed nothing until the job started. The job uses the same Check Run
   when it starts, and a job cancelled while it waits completes it.
+- **Secrets for a repository's jobs.** Set them on the repository page or with
+  `PUT /api/v1/bindings/{id}/secrets`; each one is an environment variable in
+  every step. Values are encrypted in the database, cannot be read back, show
+  as `***` in the log and on GitHub, and are never given to a fork pull
+  request.
 
 ### Upgrade
 
-No configuration change is needed.
+Migrations run on first boot. `0012_binding_secrets` adds a table. No
+configuration change is needed.
 
 ## [2.5.1] - 2027-01-01
 
