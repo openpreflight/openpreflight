@@ -336,6 +336,14 @@ func (r *Runner) runJob(parent context.Context, job store.Job, settings store.Se
 		}
 	}
 
+	// Checked here and not when it was requeued, so its Check Run completes.
+	if job.Error == store.InterruptedTooOften {
+		w.Printf("%s\n", job.Error)
+		r.fail(job, nil, "", job.Error)
+		complete("failure", nil, job.Error)
+		return nil
+	}
+
 	// The webhook decided this job cannot run — a fork PR under the current
 	// policy. It is enqueued anyway rather than dropped, so the Check Run exists
 	// and *completes*: a required check with no check at all hangs the pull

@@ -966,3 +966,31 @@ func TestMigrationRestoresForkOnOldReruns(t *testing.T) {
 		t.Error("a re-run of the repository's own commit became a fork")
 	}
 }
+
+// A job that takes the server down with it must not do so on every start.
+func TestRequeueGivesUpOnAJobThatKeepsBeingInterrupted(t *testing.T) {
+	st := newTestStore(t)
+	app := mustApp(t, st, "ci")
+	job, err := st.EnqueueJob(JobInput{GitHubAppID: app.ID, Repo: "o/r", SHA: "abc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{InterruptedOnce, InterruptedTwice, InterruptedTooOften, InterruptedTooOften} {
+		if _, err := st.ClaimNextJob(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.RequeueStaleJobs(); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := st.Job(job.ID); got.Error != want || got.Status != JobQueued {
+			t.Fatalf("status %q error %q, want %q", got.Status, got.Error, want)
+		}
+	}
+	// A job that ends normally leaves no trace of the restarts.
+	if err := st.FinishJob(job.ID, JobSuccess, "success", "[]", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.Job(job.ID); got.Error != "" {
+		t.Fatalf("error %q after success", got.Error)
+	}
+}

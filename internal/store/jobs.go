@@ -370,6 +370,14 @@ func (s *Store) FinishJobWithSkipReason(id, status, conclusion, stepsJSON, errMs
 	return nil
 }
 
+// The error of a job that waits or runs again after a restart stopped it.
+const (
+	InterruptedOnce     = "A server restart stopped this job, so it runs again."
+	InterruptedTwice    = "Server restarts stopped this job twice, so it runs one last time."
+	InterruptedTooOften = "Server restarts stopped this job three times, so it does not run again. " +
+		"The job itself can be the cause, for example if it uses all the memory. Use Re-run to try again."
+)
+
 // RequeueStaleJobs moves jobs that were running when the process died back to
 // queued. Coolify restarts the container on every deploy; without this, a job
 // interrupted mid-run would sit in_progress forever and block its delivery id.
@@ -378,9 +386,18 @@ func (s *Store) FinishJobWithSkipReason(id, status, conclusion, stepsJSON, errMs
 // Check Run it already created, or the original stays in_progress forever and a
 // required check on that commit never resolves. The runner reopens it; see
 // queue.Runner.runJob.
+//
+// A job can be what killed the process, by using up the memory for one. So the
+// error column, which a job does not use until it ends, counts the restarts, and
+// after the third the runner fails the job instead of running it.
 func (s *Store) RequeueStaleJobs() (int64, error) {
-	res, err := s.db.Exec(`UPDATE jobs SET status = ?, started_at = NULL WHERE status = ?`,
-		JobQueued, JobInProgress)
+	res, err := s.db.Exec(`UPDATE jobs SET status = ?, started_at = NULL,
+		error = CASE error WHEN ? THEN ? WHEN ? THEN ? WHEN ? THEN ? ELSE ? END
+		WHERE status = ?`, JobQueued,
+		InterruptedOnce, InterruptedTwice,
+		InterruptedTwice, InterruptedTooOften,
+		InterruptedTooOften, InterruptedTooOften,
+		InterruptedOnce, JobInProgress)
 	if err != nil {
 		return 0, fmt.Errorf("store: requeue stale: %w", err)
 	}

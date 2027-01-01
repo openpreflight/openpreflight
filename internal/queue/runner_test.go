@@ -1055,3 +1055,32 @@ func TestRunnerReportsUnknownKeysOnTheCheckRun(t *testing.T) {
 		t.Fatalf("summary: %q", summary)
 	}
 }
+
+func TestRunnerGivesUpOnAJobThatKeepsBeingInterrupted(t *testing.T) {
+	h := newHarness(t)
+	sha := testsupport.NewRepo(t, h.repos, "acme/api", map[string]string{".ci.yml": "test: echo it-ran\n"})
+	b := h.binding(t, store.BindingInput{Repo: "acme/api", Enabled: true})
+	job, err := h.store.EnqueueJob(store.JobInput{
+		BindingID: b.ID, GitHubAppID: h.app.ID, Repo: "acme/api", SHA: sha, InstallationID: 101,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Three starts that each ended with the process killed.
+	for range 3 {
+		if _, err := h.store.ClaimNextJob(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.store.RequeueStaleJobs(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settled := h.drainJob(t, job.ID)
+	if settled.Status != store.JobError || settled.Error != store.InterruptedTooOften {
+		t.Fatalf("status %q error %q", settled.Status, settled.Error)
+	}
+	if body, _ := logs.Read(h.cfg.LogDir(), job.ID); strings.Contains(body, "it-ran") {
+		t.Fatalf("the job ran a fourth time:\n%s", body)
+	}
+	h.wantCompleted(t, "failure")
+}

@@ -83,7 +83,9 @@ templ runBody(p web.Page, job store.Job, steps []executor.Result, logBody string
 	</div>
 	if job.Error != "" || job.SkipReason != "" {
 		<div class="mb-6">
-			if job.Error != "" {
+			if job.Error != "" && job.InFlight() {
+				@layouts.Notice(layouts.ToneWarning, "Interrupted", job.Error)
+			} else if job.Error != "" {
 				@layouts.Notice(layouts.ToneDanger, "The run stopped with an error", job.Error)
 			} else {
 				@layouts.Notice(layouts.ToneInfo, "Skipped", skipReasonLabel(job.SkipReason))
