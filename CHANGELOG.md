@@ -17,6 +17,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   not in Docker. A re-run now goes through the same fork settings as the
   webhook. The runner also refuses a fork job that has no image to run in.
   Re-runs recorded before this release are marked as forks again.
+- **A fork pull request cannot cancel another branch's job.** A fork whose
+  branch had the same name as one of yours, for example `main`, cancelled the
+  job that was running for it. It now replaces only jobs of its own pull
+  request.
 
 ### Fixed
 
@@ -26,6 +30,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   GitHub, and a required check never got a result.
 - **Re-run supersedes the run in flight** for the same commit, like Re-run on
   GitHub. Before, the commit got two live runs.
+- **A short GitHub outage no longer loses a result.** One failed call could
+  fail a job before it ran, or leave a passing commit with a check in progress
+  forever. The server now tries each Check Run call four times, and keeps
+  trying to report a finished job for about four hours.
+- **`timeout:` in the pipeline file can be longer than the default.** The job
+  still stopped at the timeout of the binding or the settings. A fork pull
+  request can only make it shorter.
+- **A step ends when its command ends.** With `npm start & npm test`, a job
+  without `runtime:` waited for the server it had started, until the timeout.
+  What a step leaves running with its output open is now stopped.
+- **Unknown keys in the pipeline file are reported.** `tests:` instead of
+  `test:` was ignored without a word. The log, the dry run and the Check Run
+  now name the key. The job still runs.
+- **A job that brings the server down is not run forever.** A job that was
+  running when the server was killed runs again at the next start. After three
+  such restarts it now fails, and its Check Run says why.
 
 ### Upgrade
 

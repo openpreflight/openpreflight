@@ -583,3 +583,39 @@ func TestWebhookRecordsCheckSuiteID(t *testing.T) {
 		t.Fatalf("check suite id not recorded on the job: %d", job.CheckSuiteID)
 	}
 }
+
+// A fork can name its branch `main`. Its pull request must not cancel the
+// repository's own run, or the run of another fork.
+func TestForkOnlySupersedesItsOwnPullRequest(t *testing.T) {
+	ts := newTestServer(t)
+	ts.store.UpsertBinding(store.BindingInput{GitHubAppID: ts.app.ID, Repo: "acme/api", Enabled: true})
+	sha := func(c string) string { return strings.Repeat(c, 40) }
+	fork := func(head string, pull int) string {
+		return fmt.Sprintf(`{
+		  "action": "requested",
+		  "check_suite": {"head_sha": %q, "head_branch": null, "app": {"id": %d}, "pull_requests": [{"number": %d,
+		    "head": {"ref": "main", "sha": %q, "repo": {"id": %d, "full_name": "fork%d/api"}},
+		    "base": {"ref": "main", "sha": %q, "repo": {"id": 10, "full_name": "acme/api"}}}]},
+		  "repository": {"id": 10, "full_name": "acme/api", "private": true},
+		  "installation": {"id": 101}, "sender": {"login": "stranger"}
+		}`, head, appNumericID, pull, head, 90+pull, pull, sha("a"))
+	}
+	ts.post(t, "ci", "check_suite", "d1", checkSuiteBody("acme/api", sha("a"), "main"))
+	ts.post(t, "ci", "check_suite", "d2", fork(sha("b"), 7))
+	ts.post(t, "ci", "check_suite", "d3", fork(sha("c"), 8))
+	ts.post(t, "ci", "check_suite", "d4", fork(sha("d"), 8))
+
+	jobs, err := ts.store.ListJobs(store.JobList{})
+	if err != nil || len(jobs) != 4 {
+		t.Fatalf("%d jobs, err %v", len(jobs), err)
+	}
+	for _, j := range jobs {
+		want := store.JobQueued
+		if j.SHA == sha("c") { // replaced by the next push to pull request 8
+			want = store.JobCancelled
+		}
+		if j.Status != want {
+			t.Errorf("commit %s (fork %v, pull %d): %q, want %q", j.SHA[:1], j.IsFork, j.PullNumber, j.Status, want)
+		}
+	}
+}

@@ -169,7 +169,7 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// A newer commit on the same ref makes the older run pointless.
-	s.cancelSuperseded(ev.Repo, ev.Branch, ev.SHA)
+	s.cancelSuperseded(ev.Repo, ev.Branch, ev.SHA, ev.IsFork, ev.PullNumber)
 
 	job, err := s.store.EnqueueJob(store.JobInput{
 		BindingID:      binding.ID,
@@ -224,7 +224,10 @@ func (s *Server) forkSkipReason(settings store.Settings) string {
 // different commit. Same-SHA jobs are left alone because the caller has already
 // dealt with them: the one-live-run-per-commit guard above either answered
 // "already queued" or cancelled the run in flight.
-func (s *Server) cancelSuperseded(repo, ref, sha string) {
+//
+// A branch name says nothing across repositories: a fork's `main` is not ours,
+// nor another fork's. A fork job only supersedes jobs of its own pull request.
+func (s *Server) cancelSuperseded(repo, ref, sha string, fork bool, pull int) {
 	if ref == "" {
 		return
 	}
@@ -234,7 +237,7 @@ func (s *Server) cancelSuperseded(repo, ref, sha string) {
 		return
 	}
 	for _, j := range jobs {
-		if j.SHA == sha {
+		if j.SHA == sha || j.IsFork != fork || fork && j.PullNumber != pull {
 			continue
 		}
 		if s.runner.CancelJob(j.ID) {
