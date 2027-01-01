@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.5.1] - 2027-01-01
+
 ### Security
 
 - **Built with Go 1.27.5**, which fixes six standard library
@@ -749,7 +751,8 @@ v1 of the configurator and worker in one Go binary.
 First release. Migrations `0001`–`0004` create the schema on first boot;
 there is nothing to upgrade from.
 
-[unreleased]: https://github.com/openpreflight/openpreflight/compare/v2.5.0...HEAD
+[unreleased]: https://github.com/openpreflight/openpreflight/compare/v2.5.1...HEAD
+[2.5.1]: https://github.com/openpreflight/openpreflight/releases/tag/v2.5.1
 [2.5.0]: https://github.com/openpreflight/openpreflight/releases/tag/v2.5.0
 [2.4.0]: https://github.com/openpreflight/openpreflight/releases/tag/v2.4.0
 [2.3.2]: https://github.com/openpreflight/openpreflight/releases/tag/v2.3.2
