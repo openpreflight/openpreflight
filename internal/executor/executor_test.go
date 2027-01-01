@@ -3,9 +3,12 @@
 package executor
 
 import (
+	"bytes"
 	"context"
 	"os"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -119,5 +122,43 @@ func TestStepRunsInItsDirectory(t *testing.T) {
 	}, &out)
 	if !res.OK() || !strings.Contains(out.b.String(), "marker") {
 		t.Fatalf("res=%+v out=%q", res, out.b.String())
+	}
+}
+
+// `npm start & npm test` must end when the tests do, with their result, and the
+// server it started must not outlive the step.
+func TestRunDoesNotWaitForBackgroundProcesses(t *testing.T) {
+	for _, tc := range []struct {
+		exit string
+		want int
+	}{{"0", 0}, {"7", 7}} {
+		t.Run("exit "+tc.exit, func(t *testing.T) {
+			var out bytes.Buffer
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			start := time.Now()
+			res := Process{}.Run(ctx, Step{
+				Name: "test", Dir: t.TempDir(), Env: BaseEnv(t.TempDir(), nil),
+				Command: "sleep 60 & echo pid=$!; exit " + tc.exit,
+			}, &out)
+			if res.ExitCode != tc.want || res.TimedOut || res.OK() != (tc.want == 0) {
+				t.Fatalf("result %+v\n%s", res, out.String())
+			}
+			if took := time.Since(start); took > 10*time.Second {
+				t.Fatalf("waited %s for a background process", took)
+			}
+			_, rest, _ := strings.Cut(out.String(), "pid=")
+			pid, err := strconv.Atoi(strings.Fields(rest)[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The kill is a signal, so allow the process a moment to go.
+			for i := 0; syscall.Kill(pid, 0) == nil; i++ {
+				if i == 100 {
+					t.Fatal("the background process outlived the step")
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+		})
 	}
 }
