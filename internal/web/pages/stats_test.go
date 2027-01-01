@@ -4,6 +4,7 @@ package pages
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -146,5 +147,61 @@ func TestSecondsLabel(t *testing.T) {
 		if got := secondsLabel(n); got != want {
 			t.Errorf("secondsLabel(%d) = %q, want %q", n, got, want)
 		}
+	}
+}
+
+func TestReposTileGoesByTheLastFinishedRun(t *testing.T) {
+	now := time.Now()
+	recent := []store.Job{ // newest first, as the store returns them
+		{ID: "3", Repo: "acme/web", Status: store.JobInProgress, CreatedAt: now},
+		{ID: "2", Repo: "acme/web", Status: store.JobFailure, CreatedAt: now.Add(-time.Minute)},
+		{ID: "1", Repo: "acme/web", Status: store.JobSuccess, CreatedAt: now.Add(-time.Hour)},
+	}
+	tile := dashTiles(recent, nil, []dashRepo{{Repo: "acme/web", LastJob: recent[0]}}, 1, 1, 1)[2]
+	if tile.Chip != "1 failing" {
+		t.Errorf("a new run hides the failed one: chip = %q", tile.Chip)
+	}
+}
+
+func TestLatestJobsListsARunOnce(t *testing.T) {
+	now := time.Now()
+	at := func(id string, min int) store.Job {
+		return store.Job{ID: id, CreatedAt: now.Add(-time.Duration(min) * time.Minute)}
+	}
+	var got string
+	for _, j := range latestJobs([]store.Job{at("old-running", 9), at("queued", 1)}, []store.Job{at("queued", 1), at("done", 5), at("old-running", 9)}) {
+		got += j.ID + " "
+	}
+	if got != "queued old-running done " {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestDayLabel(t *testing.T) {
+	now := time.Date(2026, 3, 9, 0, 30, 0, 0, time.Local)
+	for _, tt := range []struct {
+		at   time.Time
+		want string
+	}{
+		{now.Add(-10 * time.Minute), "Today"},
+		{now.Add(-time.Hour), "Yesterday"},
+		{now.AddDate(0, 0, -3), "Fri, Mar 6"},
+		{now.AddDate(-1, 0, 0), "Sun, Mar 9 2025"},
+	} {
+		if got := dayLabel(tt.at, now); got != tt.want {
+			t.Errorf("dayLabel(%s) = %q, want %q", tt.at, got, tt.want)
+		}
+	}
+}
+
+func TestRunBarsScaleToTheLongestRun(t *testing.T) {
+	bars := runBars([]store.Job{{Status: store.JobInProgress}, job(store.JobSuccess, 50), job(store.JobFailure, 100), job(store.JobSkipped, 0)})
+	var got []string
+	for _, b := range bars {
+		got = append(got, b.Height)
+	}
+	want := []string{"height: 8.0%", "height: 100.0%", "height: 50.0%"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q (oldest first, nothing in flight)", got, want)
 	}
 }

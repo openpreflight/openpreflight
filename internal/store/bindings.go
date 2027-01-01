@@ -13,7 +13,7 @@ import (
 
 const bindingCols = `id, github_app_id, COALESCE(coolify_instance_id, 0), repo, enabled, branches, paths,
 	check_name, pipeline_file, timeout_seconds, install_cmd, test_cmd, build_cmd,
-	shareable_logs, on_empty_pipeline, created_at, updated_at`
+	shareable_logs, on_empty_pipeline, cache, created_at, updated_at`
 
 // repoPattern is GitHub's owner/name shape.
 var repoPattern = regexp.MustCompile(`^[A-Za-z0-9-_.]+/[A-Za-z0-9-_.]+$`)
@@ -22,15 +22,17 @@ func scanBinding(sc interface{ Scan(...any) error }) (RepoBinding, error) {
 	var (
 		b               RepoBinding
 		enabled, shared int
+		cache           int
 		ca, ua          string
 	)
 	if err := sc.Scan(&b.ID, &b.GitHubAppID, &b.CoolifyInstanceID, &b.Repo, &enabled, &b.Branches, &b.Paths,
 		&b.CheckName, &b.PipelineFile, &b.TimeoutSeconds, &b.InstallCmd, &b.TestCmd, &b.BuildCmd,
-		&shared, &b.OnEmptyPipeline, &ca, &ua); err != nil {
+		&shared, &b.OnEmptyPipeline, &cache, &ca, &ua); err != nil {
 		return RepoBinding{}, err
 	}
 	b.Enabled = enabled != 0
 	b.ShareableLogs = shared != 0
+	b.Cache = cache != 0
 	b.CreatedAt = parseTime(ca)
 	b.UpdatedAt = parseTime(ua)
 	return b, nil
@@ -100,6 +102,7 @@ type BindingInput struct {
 	// pipeline is usually a configuration mistake rather than an intention, and
 	// an operator should be able to make it loud.
 	OnEmptyPipeline string
+	Cache           bool
 }
 
 func (in *BindingInput) normalise() error {
@@ -146,9 +149,9 @@ func (s *Store) UpsertBinding(in BindingInput) (RepoBinding, error) {
 	ts := formatTime(now())
 	_, err := s.db.Exec(`INSERT INTO repo_bindings
 		(github_app_id, coolify_instance_id, repo, enabled, branches, paths, check_name, pipeline_file,
-		 timeout_seconds, install_cmd, test_cmd, build_cmd, shareable_logs, on_empty_pipeline,
+		 timeout_seconds, install_cmd, test_cmd, build_cmd, shareable_logs, on_empty_pipeline, cache,
 		 created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (github_app_id, repo) DO UPDATE SET
 			coolify_instance_id = excluded.coolify_instance_id,
 			enabled = excluded.enabled,
@@ -162,10 +165,11 @@ func (s *Store) UpsertBinding(in BindingInput) (RepoBinding, error) {
 			build_cmd = excluded.build_cmd,
 			shareable_logs = excluded.shareable_logs,
 			on_empty_pipeline = excluded.on_empty_pipeline,
+			cache = excluded.cache,
 			updated_at = excluded.updated_at`,
 		in.GitHubAppID, nullInt64(in.CoolifyInstanceID), in.Repo, boolInt(in.Enabled), in.Branches, in.Paths,
 		in.CheckName, in.PipelineFile, in.TimeoutSeconds, in.InstallCmd, in.TestCmd, in.BuildCmd,
-		boolInt(in.ShareableLogs), in.OnEmptyPipeline, ts, ts)
+		boolInt(in.ShareableLogs), in.OnEmptyPipeline, boolInt(in.Cache), ts, ts)
 	if err != nil {
 		return RepoBinding{}, fmt.Errorf("store: upsert binding: %w", err)
 	}

@@ -8,22 +8,21 @@ import (
 	"github.com/openpreflight/openpreflight/internal/web/components/table"
 )
 
-// detailList is a bordered label/value grid. These rows are identifiers a
-// reader compares line by line - a job id against a delivery id, a resolved
-// pipeline file against the default - and an unruled dl makes that harder than
-// it needs to be.
+// detailList is a label/value grid inside a ListCard. These rows are
+// identifiers a reader compares line by line - a job id against a delivery id,
+// a resolved pipeline file against the default.
 templ detailList() {
-	<dl class="divide-border divide-y overflow-hidden rounded-lg border">
+	<dl class="px-4 py-2">
 		{ children... }
 	</dl>
 }
 
-// detailRow is one label and its value. The label keeps its own tinted column
-// so every value starts at the same x, whatever the label says.
+// detailRow is one label and its value. The label keeps its own column so
+// every value starts at the same x, whatever the label says.
 templ detailRow(label string) {
-	<div class="grid sm:grid-cols-[9rem_1fr]">
-		<dt class="bg-muted/40 text-muted-foreground border-b px-3 py-2 text-xs sm:border-r sm:border-b-0">{ label }</dt>
-		<dd class="min-w-0 px-3 py-2 text-xs break-words">
+	<div class="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3 py-1.5 text-xs">
+		<dt class="text-muted-foreground">{ label }</dt>
+		<dd class="min-w-0 break-words">
 			{ children... }
 		</dd>
 	</div>

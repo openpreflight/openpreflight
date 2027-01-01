@@ -215,6 +215,72 @@ WHERE event = 'manual.rerun' AND is_fork = 0 AND EXISTS (
 	SELECT 1 FROM jobs o WHERE o.github_app_id = jobs.github_app_id
 		AND o.repo = jobs.repo AND o.sha = jobs.sha AND o.is_fork = 1);
 `},
+
+	// 0012: environment variables for a repository's jobs, sealed like every
+	// other secret. A table, not a JSON column, so one can be replaced without
+	// decrypting the rest, and removing the binding removes them.
+	{"0012_binding_secrets", `
+CREATE TABLE binding_secrets (
+	id         INTEGER PRIMARY KEY,
+	binding_id INTEGER NOT NULL REFERENCES repo_bindings(id) ON DELETE CASCADE,
+	name       TEXT    NOT NULL,
+	value_enc  TEXT    NOT NULL,
+	created_at TEXT    NOT NULL,
+	updated_at TEXT    NOT NULL,
+	UNIQUE (binding_id, name)
+);
+`},
+
+	// 0013: what one Docker job may use. 0 is no limit, which is what every
+	// install had, so memory and CPU stay off until the operator picks a number
+	// that fits the server. The process limit is on: 4096 is far above a real
+	// build and stops a fork bomb.
+	{"0013_job_limits", `
+ALTER TABLE settings ADD COLUMN job_memory_mb INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE settings ADD COLUMN job_cpus REAL NOT NULL DEFAULT 0;
+ALTER TABLE settings ADD COLUMN job_pids_limit INTEGER NOT NULL DEFAULT 4096;
+`},
+
+	// 0014: a delivery that makes no job is recorded too, with the reason. The
+	// rows already here all made one.
+	{"0014_webhook_log", `
+ALTER TABLE deliveries ADD COLUMN repo    TEXT NOT NULL DEFAULT '';
+ALTER TABLE deliveries ADD COLUMN outcome TEXT NOT NULL DEFAULT 'queued';
+ALTER TABLE deliveries ADD COLUMN reason  TEXT NOT NULL DEFAULT '';
+UPDATE deliveries SET repo = COALESCE((SELECT repo FROM jobs WHERE jobs.id = deliveries.job_id), '');
+`},
+
+	// 0015: the webhook that hears about failed jobs, sealed like every secret.
+	{"0015_failure_webhook", `
+ALTER TABLE settings ADD COLUMN failure_webhook_enc TEXT NOT NULL DEFAULT '';
+`},
+
+	// 0016: tokens for scripts. token_hash is a SHA-256, like a session's.
+	{"0016_api_tokens", `
+CREATE TABLE api_tokens (
+	id           INTEGER PRIMARY KEY AUTOINCREMENT,
+	user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	name         TEXT    NOT NULL,
+	token_hash   TEXT    NOT NULL UNIQUE,
+	read_only    INTEGER NOT NULL DEFAULT 1,
+	created_at   TEXT    NOT NULL,
+	expires_at   TEXT,
+	last_used_at TEXT
+);
+`},
+
+	// 0017: a dependency cache per repository. Off: a job that starts from
+	// nothing is what every install has now.
+	{"0017_dependency_cache", `
+ALTER TABLE repo_bindings ADD COLUMN cache INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE settings ADD COLUMN repo_cache_mb INTEGER NOT NULL DEFAULT 2048;
+`},
+
+	// 0018: run every job in a container. Off: on would fail the jobs of every
+	// install that has no Docker engine or no default_runtime.
+	{"0018_docker_only", `
+ALTER TABLE settings ADD COLUMN docker_only INTEGER NOT NULL DEFAULT 0;
+`},
 }
 
 func (s *Store) migrate() error {

@@ -20,11 +20,41 @@ import (
 type Docker struct {
 	Host  string
 	Image string
+	// Limits is what the container may use.
+	Limits Limits
 	// Bin is the docker CLI. Empty means "docker". Tests inject a fake.
 	Bin string
 	// ProbeTimeout bounds Available. Empty means defaultProbeTimeout.
 	ProbeTimeout time.Duration
 }
+
+// Limits caps one container. Zero means no limit.
+type Limits struct {
+	MemoryMB int
+	CPUs     float64
+	Pids     int
+}
+
+func (l Limits) args() []string {
+	var out []string
+	if l.MemoryMB > 0 {
+		// The same value for both turns swap off. With --memory alone docker
+		// allows as much swap again, and the host grinds instead of the job
+		// failing.
+		m := strconv.Itoa(l.MemoryMB) + "m"
+		out = append(out, "--memory", m, "--memory-swap", m)
+	}
+	if l.CPUs > 0 {
+		out = append(out, "--cpus", strconv.FormatFloat(l.CPUs, 'f', -1, 64))
+	}
+	if l.Pids > 0 {
+		out = append(out, "--pids-limit", strconv.Itoa(l.Pids))
+	}
+	return out
+}
+
+// dockerCacheDir is where a job container sees the repository's cache.
+const dockerCacheDir = "/cache"
 
 // defaultProbeTimeout bounds `docker info`. It is deliberately generous: the
 // probe's answer decides whether a job fails with "the engine is not
@@ -121,6 +151,7 @@ func (d Docker) Run(ctx context.Context, step Step, out io.Writer) Result {
 		"--env", "CI=true",
 		"--env", "CONTINUOUS_INTEGRATION=true",
 	}
+	args = append(args, d.Limits.args()...)
 	for _, kv := range step.Env {
 		key, val, ok := strings.Cut(kv, "=")
 		if !ok || key == "" {
@@ -131,6 +162,26 @@ func (d Docker) Run(ctx context.Context, step Step, out io.Writer) Result {
 			continue
 		}
 		args = append(args, "--env", key+"="+val)
+	}
+	if step.Cache != "" {
+		cache, err := filepath.Abs(step.Cache)
+		if err != nil {
+			res.Err = err.Error()
+			res.ExitCode = -1
+			res.Duration = time.Since(start)
+			return res
+		}
+		args = append(args, "--volume", hostPath(cache)+":"+dockerCacheDir)
+		for _, kv := range cacheEnv(dockerCacheDir) {
+			args = append(args, "--env", kv)
+		}
+	}
+	// Name only: docker reads the value from its own environment. NAME=value
+	// here would show every secret to anyone who can run ps.
+	for _, kv := range step.Secrets {
+		if key, _, ok := strings.Cut(kv, "="); ok && key != "" {
+			args = append(args, "--env", key)
+		}
 	}
 	// The container id is written here so cancellation can remove the container
 	// engine-side. Killing the `docker run` client does not stop the container
@@ -155,7 +206,7 @@ func (d Docker) Run(ctx context.Context, step Step, out io.Writer) Result {
 	// inherited. This mirrors Process.Run — own process group, explicit kill,
 	// bounded wait — so the two executors cannot drift apart again.
 	cmd := exec.Command(d.bin(), args...)
-	cmd.Env = d.cmdEnv()
+	cmd.Env = append(d.cmdEnv(), step.Secrets...)
 	cmd.Stdout = out
 	cmd.Stderr = out
 	cmd.Stdin = nil

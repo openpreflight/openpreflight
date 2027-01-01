@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -24,6 +25,27 @@ type Step struct {
 	// scratch; nothing from the server process leaks in except what BaseEnv
 	// deliberately keeps.
 	Env []string
+	// Secrets are NAME=value too, kept apart so that the Docker executor can
+	// keep the values off a command line.
+	Secrets []string
+	// Cache is a directory that outlives the job, or "". The package managers
+	// are pointed at it.
+	Cache string
+}
+
+// cacheEnv points the package managers at a cache directory. Only downloads and
+// Go's build cache, which these tools verify and share between processes
+// themselves. CI_CACHE_DIR is for anything else a pipeline wants to keep.
+func cacheEnv(dir string) []string {
+	return []string{
+		"CI_CACHE_DIR=" + dir,
+		"XDG_CACHE_HOME=" + dir,
+		"npm_config_cache=" + dir + "/npm",
+		"YARN_CACHE_FOLDER=" + dir + "/yarn",
+		"PIP_CACHE_DIR=" + dir + "/pip",
+		"GOMODCACHE=" + dir + "/go-mod",
+		"GOCACHE=" + dir + "/go-build",
+	}
 }
 
 // Result is the outcome of one step.
@@ -77,6 +99,10 @@ func (Process) Run(ctx context.Context, step Step, out io.Writer) Result {
 	cmd := exec.Command("/bin/sh", "-c", step.Command)
 	cmd.Dir = step.Dir
 	cmd.Env = step.Env
+	if step.Cache != "" {
+		cmd.Env = slices.Concat(cmd.Env, cacheEnv(step.Cache)) // the last value of a name wins
+	}
+	cmd.Env = slices.Concat(cmd.Env, step.Secrets)
 	cmd.Stdout = out
 	cmd.Stderr = out
 	cmd.Stdin = nil

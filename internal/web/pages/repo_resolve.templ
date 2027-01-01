@@ -47,7 +47,7 @@ templ RepoResolve(p web.Page) {
 				@layouts.ListHead(resolveVerdict(res), -1, res.Explanation) {
 					@layouts.Status(resolveWord(res), resolveTone(res))
 				}
-				<div class="p-4">
+				<div>
 					@detailList() {
 						@detailRow("Commit") {
 							<span class="font-mono">{ web.ShortSHA(res.SHA) }</span> on <span class="font-mono">{ res.Ref }</span>

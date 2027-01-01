@@ -433,3 +433,33 @@ func TestUnknownKeysWarn(t *testing.T) {
 		t.Fatalf("every known key: err %v, warnings %q", err, plan.Warnings)
 	}
 }
+
+func TestDockerOnlyLeavesNoJobWithoutAnImage(t *testing.T) {
+	for _, tc := range []struct {
+		name, file string
+		in         Inputs
+		want       string
+		source     string
+		err        error
+	}{
+		{"default image", "test: npm test\n", Inputs{DefaultRuntime: " node:24 "}, "node:24", "docker_only", nil},
+		{"the file wins", "runtime: golang:1.27\ntest: go test ./...\n", Inputs{DefaultRuntime: "node:24"}, "golang:1.27", ".ci.yml", nil},
+		{"no image", "test: npm test\n", Inputs{}, "", "", ErrNoImage},
+		{"blank image", "test: npm test\n", Inputs{DefaultRuntime: " "}, "", "", ErrNoImage},
+		// The runner skips these and says why.
+		{"fork with no image", "test: npm test\n", Inputs{IsFork: true}, "", SourceDefault, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFile(t, dir, ".ci.yml", tc.file)
+			tc.in.PipelineFile, tc.in.DefaultTimeout, tc.in.DockerOnly = ".ci.yml", time.Minute, true
+			plan, err := Resolve(dir, tc.in)
+			if !errors.Is(err, tc.err) || plan.Runtime != tc.want {
+				t.Fatalf("runtime %q, error %v", plan.Runtime, err)
+			}
+			if err == nil && !strings.Contains(sourceOf(t, plan, "runtime"), tc.source) {
+				t.Fatalf("origin %q", sourceOf(t, plan, "runtime"))
+			}
+		})
+	}
+}

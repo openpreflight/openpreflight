@@ -156,13 +156,19 @@ type Inputs struct {
 	DefaultTimeout       time.Duration
 	DefaultTimeoutSource string
 
-	// DefaultRuntime is settings.default_runtime. It applies to fork commits
-	// only: fork code always runs in Docker, never as a process on this host.
+	// DefaultRuntime is settings.default_runtime. It applies to fork commits,
+	// which always run in Docker, and to every commit when DockerOnly is set.
 	DefaultRuntime string
+
+	// DockerOnly is settings.docker_only: no job runs as a process on this host.
+	DockerOnly bool
 
 	// IsFork marks a commit from a fork pull request.
 	IsFork bool
 }
+
+// ErrNoImage means every job has to run in Docker and this one has no image.
+var ErrNoImage = errors.New("pipeline: docker_only is on, but the pipeline file sets no runtime: and default_runtime is empty")
 
 // ErrNothingToRun means no pipeline file, no overrides and no recognisable
 // project: the Check Run should be skipped, not failed.
@@ -237,6 +243,10 @@ func Resolve(repoDir string, in Inputs) (Plan, error) {
 	if err := plan.resolveSteps(repoDir, file, found, spec, in.Overrides); err != nil {
 		return Plan{}, err
 	}
+	// The runner skips a fork with no image, with its own explanation.
+	if in.DockerOnly && !in.IsFork && plan.Runtime == "" {
+		return Plan{}, ErrNoImage
+	}
 	return plan, nil
 }
 
@@ -251,6 +261,9 @@ func (p *Plan) recordRuntime(file string, in Inputs) {
 	case in.IsFork && strings.TrimSpace(in.DefaultRuntime) != "":
 		p.Runtime = strings.TrimSpace(in.DefaultRuntime)
 		p.record("runtime", p.Runtime, SourceSettings+" (default_runtime, for a fork commit)")
+	case in.DockerOnly && strings.TrimSpace(in.DefaultRuntime) != "":
+		p.Runtime = strings.TrimSpace(in.DefaultRuntime)
+		p.record("runtime", p.Runtime, SourceSettings+" (default_runtime, because docker_only is on)")
 	default:
 		p.record("runtime", "worker process", SourceDefault)
 	}

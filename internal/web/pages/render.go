@@ -29,6 +29,8 @@ func Render(w io.Writer, page string, p web.Page) error {
 		err = GitHubApps(p).Render(ctx, w)
 	case "githubapps-edit":
 		err = GitHubAppsEditorPage(p).Render(ctx, w)
+	case "deliveries":
+		err = Deliveries(p).Render(ctx, w)
 	case "repos":
 		err = Repos(p).Render(ctx, w)
 	case "repos-pick":

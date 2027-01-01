@@ -219,3 +219,24 @@ func TestStatusPageNeedsASession(t *testing.T) {
 		t.Fatalf("the status page must not be anonymous: %d", rec.Code)
 	}
 }
+
+func TestStatusDockerSaysWhereJobsRun(t *testing.T) {
+	ts := newTestServer(t)
+	docker := true
+	ts.dockerOK = func() bool { return docker }
+	if c := ts.statusOf(t, "Docker"); c.State != health.StateOK || !strings.Contains(c.Detail, "as a process on this server") {
+		t.Fatalf("%+v", c)
+	}
+	settings, _ := ts.store.Settings()
+	settings.DockerOnly, settings.DefaultRuntime = true, "node:24"
+	if err := ts.store.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	if c := ts.statusOf(t, "Docker"); c.State != health.StateOK || !strings.Contains(c.Detail, "every job runs in a container") {
+		t.Fatalf("%+v", c)
+	}
+	docker = false
+	if c := ts.statusOf(t, "Docker"); c.State != health.StateWarn || !strings.Contains(c.Detail, "docker_only is on") {
+		t.Fatalf("%+v", c)
+	}
+}

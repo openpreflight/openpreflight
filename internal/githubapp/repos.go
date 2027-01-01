@@ -38,6 +38,41 @@ func (c *Client) Repo(ctx context.Context, installationID int64, repo string) (R
 	return out, nil
 }
 
+// Branch is a branch of a repository and the commit it points at.
+type Branch struct {
+	Name string
+	SHA  string
+}
+
+// Branch reads one branch (installation token, contents:read). Unlike
+// CommitFiles it refuses a commit id, a tag or a pull request ref, which is what
+// makes the answer safe to run as the repository's own code.
+func (c *Client) Branch(ctx context.Context, installationID int64, repo, name string) (Branch, error) {
+	repo, name = strings.TrimSpace(repo), strings.TrimSpace(name)
+	if repo == "" || name == "" {
+		return Branch{}, errors.New("githubapp: repo and branch are required")
+	}
+	token, err := c.InstallationToken(ctx, installationID)
+	if err != nil {
+		return Branch{}, err
+	}
+	var raw struct {
+		Name   string `json:"name"`
+		Commit struct {
+			SHA string `json:"sha"`
+		} `json:"commit"`
+	}
+	// Escaped, so a name cannot walk to another endpoint ("../pulls/1").
+	path := "/repos/" + repo + "/branches/" + url.PathEscape(name)
+	if err := c.do(ctx, http.MethodGet, path, "Bearer "+token, nil, &raw); err != nil {
+		return Branch{}, err
+	}
+	if raw.Name == "" || raw.Commit.SHA == "" {
+		return Branch{}, fmt.Errorf("githubapp: branch %q of %s has no commit", name, repo)
+	}
+	return Branch{Name: raw.Name, SHA: raw.Commit.SHA}, nil
+}
+
 // GitBaseURL derives the git origin from the App's API URL so GitHub Enterprise
 // works: api.github.com → https://github.com, ghe.example.com/api/v3 →
 // https://ghe.example.com.

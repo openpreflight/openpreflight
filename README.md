@@ -78,14 +78,14 @@ docker compose up --build
 | `compose.prod.yaml` | Running it | Pulls `ghcr.io/openpreflight/openpreflight` |
 | `compose.yaml` | Working on it | Builds from the checkout |
 
-`runtime:` jobs and fork PRs also need `DOCKER_GID` set to the docker socket's group **as the container sees it** — `0` on Docker Desktop, usually `998` or `999` on Linux. Read it with `docker compose exec openpreflight stat -c %g /var/run/docker.sock`. Nothing else requires it.
+Jobs in Docker (`runtime:`, fork PRs and `docker_only`) also need `DOCKER_GID` set to the docker socket's group **as the container sees it** — `0` on Docker Desktop, usually `998` or `999` on Linux. Read it with `docker compose exec openpreflight stat -c %g /var/run/docker.sock`. Nothing else requires it.
 
 ### Requirements
 
 - A GitHub App you own ([permissions and events](https://docs.openpreflight.xyz/configure/github-app/))
 - A public HTTPS URL GitHub can reach
 - `git` in the worker image (clone happens here). Node is needed in this image only when a job has no `runtime:` and runs as a process
-- A reachable Docker engine (`CI_DOCKER_HOST` or a mounted `docker.sock`) if you use `runtime:` or opt into fork PRs
+- A reachable Docker engine (`CI_DOCKER_HOST` or a mounted `docker.sock`) if you use `runtime:`, opt into fork PRs, or run every job in Docker (`docker_only`, recommended)
 - Optionally, a Coolify API token — inventory, the repo picker, and install-worker
 
 ## Repository layout
@@ -111,7 +111,7 @@ examples/            a sample .ci.yml
 
 ## Out of scope
 
-GitHub Actions YAML, `actions/runner`, matrices, caches, and artifacts. Jobs on another machine use `CI_DOCKER_HOST` / `DOCKER_HOST` (a Docker engine), not Coolify's API as a job runner. GitHub Apps can be created with GitHub's review screen or pasted.
+GitHub Actions YAML, `actions/runner`, matrices, and artifacts. Jobs on another machine use `CI_DOCKER_HOST` / `DOCKER_HOST` (a Docker engine), not Coolify's API as a job runner. GitHub Apps can be created with GitHub's review screen or pasted.
 
 ## Development
 

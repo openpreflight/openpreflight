@@ -1,6 +1,9 @@
 package pages
 
 import (
+	"strconv"
+
+	"github.com/openpreflight/openpreflight/internal/store"
 	"github.com/openpreflight/openpreflight/internal/web"
 	"github.com/openpreflight/openpreflight/internal/web/components/button"
 	"github.com/openpreflight/openpreflight/internal/web/components/input"
@@ -19,6 +22,14 @@ templ Settings(p web.Page) {
 			case "logs":
 				@settingsShell("logs", "Logs", "How large a job log may grow, and how long rows are kept.") {
 					@settingsLogs(p)
+				}
+			case "notifications":
+				@settingsShell("notifications", "Notifications", "One webhook that hears about every job that fails or times out.") {
+					@settingsNotifications(p)
+				}
+			case "tokens":
+				@settingsShell("tokens", "API tokens", "For scripts and other servers. Send one as a Bearer token in the Authorization header.") {
+					@settingsTokens(p)
 				}
 			case "admin":
 				@settingsShell("admin", "Admin", "Change the operator password.") {
@@ -48,6 +59,8 @@ templ settingsNav(current string) {
 			@settingsNavItem("/settings", "Configuration", current == "configuration")
 			@settingsNavItem("/settings/runner", "Runner", current == "runner")
 			@settingsNavItem("/settings/logs", "Logs", current == "logs")
+			@settingsNavItem("/settings/notifications", "Notifications", current == "notifications")
+			@settingsNavItem("/settings/tokens", "API tokens", current == "tokens")
 			@settingsNavItem("/settings/admin", "Admin", current == "admin")
 		</ul>
 	</nav>
@@ -100,6 +113,27 @@ templ settingsRunner(p web.Page) {
 		@fieldRow("default_runtime", "Default Docker runtime", dockerHint(dockerOK, dockerHost)) {
 			@input.Input(input.Props{ID: "default_runtime", Name: "default_runtime", Type: "text", Class: "font-mono", Value: settings.DefaultRuntime, Placeholder: "node:24", Attributes: noAutofill})
 		}
+		@switchRow("docker_only", "docker_only", "Run every job in Docker", dockerOnlyHint(settings.DockerOnly), settings.DockerOnly, !settings.DockerOnly)
+		@fieldRow("job_memory_mb", "Memory per Docker job", "A job that uses more is killed. 0 is no limit. Leave some of the server's memory for the server itself.") {
+			@unitInput("MiB") {
+				@input.Input(input.Props{ID: "job_memory_mb", Name: "job_memory_mb", Type: "number", Class: "w-32", Value: itoa(settings.JobMemoryMB), Attributes: templ.Attributes{"min": "0", "inputmode": "numeric"}})
+			}
+		}
+		@fieldRow("job_cpus", "CPUs per Docker job", "Fractions work, such as 1.5. 0 is no limit. Docker refuses more than the host has.") {
+			@unitInput("CPUs") {
+				@input.Input(input.Props{ID: "job_cpus", Name: "job_cpus", Type: "number", Class: "w-32", Value: strconv.FormatFloat(settings.JobCPUs, 'f', -1, 64), Attributes: templ.Attributes{"min": "0", "step": "any", "inputmode": "decimal"}})
+			}
+		}
+		@fieldRow("job_pids_limit", "Processes per Docker job", "Stops a runaway build from filling the process table. 0 is no limit.") {
+			@unitInput("processes") {
+				@input.Input(input.Props{ID: "job_pids_limit", Name: "job_pids_limit", Type: "number", Class: "w-32", Value: itoa(settings.JobPidsLimit), Attributes: templ.Attributes{"min": "0", "inputmode": "numeric"}})
+			}
+		}
+		@fieldRow("repo_cache_mb", "Cache per repository", "For repositories with the dependency cache on. A cache over this size is cleared after the job. 0 is no limit.") {
+			@unitInput("MiB") {
+				@input.Input(input.Props{ID: "repo_cache_mb", Name: "repo_cache_mb", Type: "number", Class: "w-32", Value: itoa(settings.RepoCacheMB), Attributes: templ.Attributes{"min": "0", "inputmode": "numeric"}})
+			}
+		}
 		@switchRow("skip_fork_prs", "skip_fork_prs", "Skip fork pull requests", "Leave on unless Docker is working and a default runtime is set. Fork jobs always run in Docker.", settings.SkipForkPRs, false)
 	}
 }
@@ -121,13 +155,103 @@ templ settingsLogs(p web.Page) {
 	}
 }
 
+// settingsNotifications never shows the saved URL, only its host: for a chat
+// webhook the URL is the credential.
+templ settingsNotifications(p web.Page) {
+	{{ host := str(asMap(p.Data), "WebhookHost") }}
+	if host != "" {
+		@layouts.ListCard() {
+			@layouts.ListHead("Sends to "+host, -1, "A cancelled or skipped job does not send anything.") {
+				<form method="post" action="/api/v1/failure-webhook/test" class="m-0">
+					@layouts.CSRF(p.CSRFToken)
+					@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
+						Send a test
+					}
+				</form>
+				@layouts.Confirm(layouts.ConfirmProps{
+					ID:          "del-failure-webhook",
+					Token:       p.CSRFToken,
+					Action:      "/api/v1/failure-webhook/delete",
+					Trigger:     "Remove",
+					Title:       "Remove this webhook?",
+					Description: "Failed jobs no longer post to " + host + ". The URL cannot be recovered from here.",
+				})
+			}
+		}
+	}
+	<form method="post" action="/api/v1/failure-webhook" autocomplete="off">
+		@layouts.CSRF(p.CSRFToken)
+		@layouts.ListCard() {
+			<div>
+				@fieldRow("failure_webhook", webhookFieldLabel(host), "A Slack or Discord incoming webhook, or any URL that takes a JSON POST. It is encrypted and not shown again.") {
+					@input.Input(input.Props{ID: "failure_webhook", Name: "url", Type: "url", Class: "font-mono", Required: true, Placeholder: "https://hooks.slack.com/services/…", Attributes: noAutofill})
+				}
+				@settingsSave("Save webhook")
+			</div>
+		}
+	</form>
+}
+
+templ settingsTokens(p web.Page) {
+	{{ m := asMap(p.Data) }}
+	{{ tokens := get[[]store.APIToken](m, "Tokens") }}
+	if created := str(m, "Created"); created != "" {
+		@layouts.Notice(layouts.ToneSuccess, "Copy the token now", "It is not shown again.") {
+			<code class="bg-muted mt-2 block rounded-md px-3 py-2 font-mono text-xs break-all select-all">{ created }</code>
+		}
+	}
+	if len(tokens) > 0 {
+		@layouts.ListCard() {
+			@layouts.ListHead("Tokens", len(tokens), "")
+			@layouts.List() {
+				for _, t := range tokens {
+					<li class={ layouts.RowClass }>
+						<div class="min-w-0 flex-1">
+							<p class="text-sm font-medium break-words">{ t.Name }</p>
+							<p class="text-muted-foreground mt-0.5 text-xs">{ tokenAccess(t) } · { tokenExpiry(t) } · { tokenLastUsed(t) }</p>
+						</div>
+						@layouts.Confirm(layouts.ConfirmProps{
+							ID:          "del-token-" + itoa64(t.ID),
+							Token:       p.CSRFToken,
+							Action:      "/api/v1/tokens/" + itoa64(t.ID) + "/delete",
+							Trigger:     "Revoke",
+							Title:       "Revoke " + t.Name + "?",
+							Description: "Anything that uses this token stops working at once.",
+							Confirm:     "Revoke the token",
+						})
+					</li>
+				}
+			}
+		}
+	}
+	<form method="post" action="/api/v1/tokens" autocomplete="off">
+		@layouts.CSRF(p.CSRFToken)
+		@layouts.ListCard() {
+			<div>
+				<div class="divide-y">
+					@fieldRow("token_name", "Name", "What will use it, so you know which one to revoke.") {
+						@input.Input(input.Props{ID: "token_name", Name: "name", Type: "text", Required: true, Placeholder: "deploy script", Attributes: templ.Attributes{"maxlength": "100", "autocomplete": "off"}})
+					}
+					@fieldRow("token_access", "Access", "Full access can change what runs on this server. No token can make tokens or change the password.") {
+						@choice("token_access", "access", "read", [][2]string{{"read", "Read only"}, {"full", "Full access"}})
+					}
+					@fieldRow("token_expiry", "Expires", "") {
+						@choice("token_expiry", "expires_in_days", "90", [][2]string{{"30", "In 30 days"}, {"90", "In 90 days"}, {"365", "In a year"}, {"0", "Never"}})
+					}
+				</div>
+				@settingsSave("Create token")
+			</div>
+		}
+	</form>
+}
+
 templ settingsAdmin(p web.Page) {
 	<form method="post" action="/api/v1/password">
 		@layouts.CSRF(p.CSRFToken)
 		@layouts.ListCard() {
 			<div>
 				<div class="divide-y">
-					@fieldRow("password", "New password", "At least 12 characters. Every other session is signed out.") {
+					@fieldRow("password", "New password", "At least 12 characters. Every other session is signed out, and every API token is revoked.") {
 						@input.Input(input.Props{
 							ID:         "password",
 							Name:       "password",

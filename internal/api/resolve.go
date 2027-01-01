@@ -195,6 +195,7 @@ func (s *Server) resolvePlan(
 		DefaultTimeout:       timeout,
 		DefaultTimeoutSource: pipeline.Layer(binding.TimeoutSeconds > 0, settings.DefaultTimeoutSeconds > 0),
 		DefaultRuntime:       settings.DefaultRuntime,
+		DockerOnly:           settings.DockerOnly,
 		// A dry run resolves the repository's own branch, not a fork PR, so the
 		// fork runtime fallback does not apply. Say so rather than implying the
 		// answer covers fork pull requests too.

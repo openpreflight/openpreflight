@@ -93,9 +93,10 @@ func TestRunPageGuardsCancelAndNamesTheStreamState(t *testing.T) {
 			t.Errorf("Run: cancel posts without a confirm dialog (no %q)", want)
 		}
 	}
-	for _, want := range []string{"job-log-state", "job-log-waiting", "tui.toast"} {
+	// app.js finds these by name; it says a dropped stream in the first one.
+	for _, want := range []string{`id="job-log-state"`, `id="job-log-waiting"`, `id="job-log"`, `data-live`, `data-job-id="j1"`, `data-job-status="in_progress"`, "op.mountLog()"} {
 		if !strings.Contains(out, want) {
-			t.Errorf("Run: in-flight log is missing %q, so a dropped stream would be silent", want)
+			t.Errorf("Run: in-flight log is missing %q, so the log would not stream", want)
 		}
 	}
 }

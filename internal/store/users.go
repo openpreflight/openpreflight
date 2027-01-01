@@ -83,6 +83,11 @@ func (s *Store) SetPassword(userID int64, password string) error {
 	if _, err := s.db.Exec(`DELETE FROM sessions WHERE user_id = ?`, userID); err != nil {
 		return fmt.Errorf("store: revoke sessions: %w", err)
 	}
+	// The same goes for API tokens: whoever had a stolen session could have
+	// made one, and it would outlive the password.
+	if _, err := s.db.Exec(`DELETE FROM api_tokens WHERE user_id = ?`, userID); err != nil {
+		return fmt.Errorf("store: revoke api tokens: %w", err)
+	}
 	return nil
 }
 

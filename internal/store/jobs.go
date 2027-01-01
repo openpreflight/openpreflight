@@ -119,16 +119,6 @@ func (s *Store) EnqueueJob(in JobInput) (Job, error) {
 	if err != nil {
 		return Job{}, fmt.Errorf("store: enqueue job: %w", err)
 	}
-	if in.DeliveryID != "" {
-		// Remember which job a delivery produced so a Redeliver while that job
-		// is still running is a no-op, and after it finishes is a new job.
-		if _, err := s.db.Exec(`INSERT INTO deliveries (delivery_id, github_app_id, event, action, job_id, received_at)
-			VALUES (?, ?, ?, '', ?, ?)
-			ON CONFLICT (delivery_id) DO UPDATE SET job_id = excluded.job_id, received_at = excluded.received_at`,
-			in.DeliveryID, in.GitHubAppID, in.Event, id, formatTime(now())); err != nil {
-			return Job{}, fmt.Errorf("store: record delivery: %w", err)
-		}
-	}
 	return s.Job(id)
 }
 
@@ -216,6 +206,25 @@ func (s *Store) ListInFlight() ([]Job, error) {
 		j, err := scanJob(rows)
 		if err != nil {
 			return nil, fmt.Errorf("store: scan in-flight: %w", err)
+		}
+		out = append(out, j)
+	}
+	return out, rows.Err()
+}
+
+// ListUnannounced returns queued jobs with no Check Run yet, oldest first.
+func (s *Store) ListUnannounced() ([]Job, error) {
+	rows, err := s.db.Query(`SELECT `+jobCols+` FROM jobs
+		WHERE status = ? AND check_run_id = 0 ORDER BY created_at`, JobQueued)
+	if err != nil {
+		return nil, fmt.Errorf("store: list unannounced: %w", err)
+	}
+	defer rows.Close()
+	var out []Job
+	for rows.Next() {
+		j, err := scanJob(rows)
+		if err != nil {
+			return nil, fmt.Errorf("store: scan unannounced: %w", err)
 		}
 		out = append(out, j)
 	}
@@ -432,8 +441,6 @@ func (s *Store) PruneJobs(olderThan time.Duration) ([]string, error) {
 			return ids, fmt.Errorf("store: prune delete %s: %w", id, err)
 		}
 	}
-	// Deliveries outlive their jobs otherwise, and the table only exists to
-	// answer "is there a job in flight for this delivery".
 	if _, err := s.db.Exec(`DELETE FROM deliveries WHERE received_at < ?`, cutoff); err != nil {
 		return ids, fmt.Errorf("store: prune deliveries: %w", err)
 	}

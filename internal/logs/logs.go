@@ -21,6 +21,7 @@ type Writer struct {
 	written  int64
 	overflow bool
 	ansi     ansiFilter
+	mask     maskFilter
 }
 
 // Path returns the log file for a job id.
@@ -38,6 +39,13 @@ func Create(dir, jobID string, max int64) (*Writer, error) {
 	return &Writer{f: f, max: max}, nil
 }
 
+// Mask replaces these values with *** in everything written from now on.
+func (w *Writer) Mask(secrets []string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.mask.set(secrets)
+}
+
 // Write appends, truncating once the cap is hit. It never returns a short write
 // error: a full log must not fail the build, only stop growing.
 func (w *Writer) Write(p []byte) (int, error) {
@@ -49,12 +57,14 @@ func (w *Writer) Write(p []byte) (int, error) {
 	if w.f == nil {
 		return accepted, nil
 	}
-	if w.max > 0 && w.written >= w.max {
-		return accepted, nil
-	}
-	chunk := w.ansi.filter(p)
-	if len(chunk) == 0 {
-		return accepted, nil
+	// Colours go first: an escape inside a value would hide it from the mask.
+	return accepted, w.append(w.mask.filter(w.ansi.filter(p), false))
+}
+
+// append writes filtered bytes up to the cap.
+func (w *Writer) append(chunk []byte) error {
+	if len(chunk) == 0 || (w.max > 0 && w.written >= w.max) {
+		return nil
 	}
 	if w.max > 0 && w.written+int64(len(chunk)) > w.max {
 		chunk = chunk[:w.max-w.written]
@@ -69,9 +79,9 @@ func (w *Writer) Write(p []byte) (int, error) {
 		w.f = nil
 	}
 	if err != nil {
-		return accepted, fmt.Errorf("logs: write: %w", err)
+		return fmt.Errorf("logs: write: %w", err)
 	}
-	return accepted, nil
+	return nil
 }
 
 // Printf writes a framing line (step headers, timings).
@@ -99,6 +109,9 @@ func (w *Writer) Close() error {
 	defer w.mu.Unlock()
 	if w.f == nil {
 		return nil
+	}
+	if err := w.append(w.mask.filter(nil, true)); err != nil || w.f == nil {
+		return err
 	}
 	err := w.f.Close()
 	w.f = nil

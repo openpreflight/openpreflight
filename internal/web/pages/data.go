@@ -3,6 +3,7 @@ package pages
 import (
 	"encoding/json"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -31,7 +32,7 @@ func settingsURLHint() string {
 }
 
 func dockerHint(ok bool, host string) string {
-	s := "Used when a pipeline sets runtime:, and required to run fork PRs. Docker is "
+	s := "For fork pull requests, and with the switch below for every job whose pipeline sets no runtime:. Docker is "
 	if ok {
 		s += "reachable"
 	} else {
@@ -41,6 +42,13 @@ func dockerHint(ok bool, host string) string {
 		s += " (" + host + ")"
 	}
 	return s + "."
+}
+
+func dockerOnlyHint(on bool) string {
+	if on {
+		return "A job with no runtime: uses the default runtime. If Docker is not reachable, the job fails."
+	}
+	return "Off: a job with no runtime: runs as a process on this server. It can read the server's database and use its Docker engine."
 }
 
 func asMap(data any) map[string]any {
@@ -151,27 +159,64 @@ func eventLabel(j store.Job) string {
 		return "push"
 	case "check_suite.rerequested", "check_run.rerequested":
 		return "re-run from GitHub"
-	case "manual.rerun":
+	case store.EventManualRerun:
 		return "re-run"
+	case store.EventManualRun:
+		return "run now"
 	case "":
 		return "—"
 	}
 	return strings.ReplaceAll(j.Event, "_", " ")
 }
 
-func stepMarkClass(s executor.Result) string {
-	return "font-mono " + stepTone(s)
-}
-
-func stepTone(s executor.Result) string {
+func stepTone(s executor.Result) layouts.Tone {
 	switch {
 	case s.Skipped:
-		return "text-muted-foreground"
+		return layouts.ToneNeutral
 	case s.OK():
-		return "text-primary"
+		return layouts.ToneSuccess
 	default:
-		return "text-destructive"
+		return layouts.ToneDanger
 	}
+}
+
+// failedStep is the one sentence about why a run with no error of its own
+// failed, or "".
+func failedStep(steps []executor.Result) string {
+	for _, s := range steps {
+		if s.Skipped || s.OK() {
+			continue
+		}
+		switch {
+		case s.TimedOut:
+			return s.Name + " ran out of time after " + web.HumanDuration(s.Duration)
+		case s.ExitCode > 0:
+			return s.Name + " failed with exit code " + itoa(s.ExitCode)
+		}
+		return s.Name + " did not finish"
+	}
+	return ""
+}
+
+// jobSteps reads the steps a job row carries.
+func jobSteps(j store.Job) []executor.Result {
+	var steps []executor.Result
+	json.Unmarshal([]byte(j.StepsJSON), &steps)
+	return steps
+}
+
+// runVerb is the run's state as the start of a sentence, with the time it took.
+func runVerb(j store.Job) string {
+	s := web.JobStatusLabel(j)
+	s = strings.ToUpper(s[:1]) + s[1:]
+	if finished(j) && j.StartedAt != nil {
+		s += " in " + web.HumanDuration(j.Duration())
+	}
+	return s
+}
+
+func logFileName(j store.Job) string {
+	return strings.ReplaceAll(j.Repo, "/", "-") + "-" + web.ShortSHA(j.SHA) + ".log"
 }
 
 // healthStatus is a Coolify instance's last check as a status pill.
@@ -485,6 +530,84 @@ func bindingOf(m map[string]any) store.RepoBinding { return get[store.RepoBindin
 func bindingKeyOf(m map[string]any, key string) store.RepoBinding {
 	return get[store.RepoBinding](m, key)
 }
+
+// deliveryLabel is what the server did with a delivery, in a word or two.
+func deliveryLabel(outcome string) string {
+	switch outcome {
+	case store.DeliveryQueued:
+		return "Started a run"
+	case store.DeliveryDuplicate:
+		return "Already running"
+	case store.DeliveryIgnored:
+		return "Ignored"
+	case store.DeliveryPing:
+		return "Ping"
+	case store.DeliveryError:
+		return "Server error"
+	}
+	return outcome
+}
+
+func deliveryTone(outcome string) layouts.Tone {
+	switch outcome {
+	case store.DeliveryQueued, store.DeliveryPing:
+		return layouts.ToneSuccess
+	case store.DeliveryError:
+		return layouts.ToneDanger
+	}
+	return layouts.ToneNeutral
+}
+
+func tokenAccess(t store.APIToken) string {
+	if t.ReadOnly {
+		return "Read only"
+	}
+	return "Full access"
+}
+
+func tokenExpiry(t store.APIToken) string {
+	switch {
+	case t.ExpiresAt == nil:
+		return "does not expire"
+	case t.Expired():
+		return "expired " + t.ExpiresAt.Format("2 Jan 2006")
+	}
+	return "expires " + t.ExpiresAt.Format("2 Jan 2006")
+}
+
+func tokenLastUsed(t store.APIToken) string {
+	if t.LastUsedAt == nil {
+		return "never used"
+	}
+	return "last used " + web.Ago(*t.LastUsedAt)
+}
+
+func webhookFieldLabel(host string) string {
+	if host == "" {
+		return "Failure webhook"
+	}
+	return "Replace the webhook"
+}
+
+func rejectionTitle(r web.Rejection) string {
+	if r.Count == 1 {
+		return "1 delivery to " + r.App + " was refused"
+	}
+	return itoa(r.Count) + " deliveries to " + r.App + " were refused"
+}
+
+func appNameOf(apps []store.GitHubApp, id int64) string {
+	for _, a := range apps {
+		if a.ID == id {
+			return a.Name
+		}
+	}
+	return "removed App"
+}
+
+func secretsOf(m map[string]any) []store.BindingSecret {
+	return get[[]store.BindingSecret](m, "Secrets")
+}
 func jobOf(m map[string]any) store.Job { return get[store.Job](m, "Job") }
 func stepsOf(m map[string]any) []executor.Result {
 	return get[[]executor.Result](m, "Steps")
@@ -552,6 +675,9 @@ func repoSubtitle(b store.RepoBinding) string {
 func repoFailureReason(j store.Job) string {
 	if j.SkipReason != "" {
 		return skipReasonLabel(j.SkipReason)
+	}
+	if j.Error == "" && j.Status == store.JobFailure {
+		return failedStep(jobSteps(j))
 	}
 	return j.Error
 }
@@ -741,11 +867,14 @@ func dashTiles(recent []store.Job, daily []store.DayCount, cards []dashRepo, ena
 		run.Lines = append(run.Lines, [2]string{"", "Nothing timed yet."})
 	}
 
+	// By the last run that ended: a repo whose run failed does not pass
+	// because the next one has started.
+	history := RepoHistory(recent)
 	failing, ran := 0, 0
 	for _, c := range cards {
-		if c.LastJob.ID != "" {
+		if h := history[c.Repo]; len(h) > 0 {
 			ran++
-			if failedJob(c.LastJob) {
+			if failedJob(h[len(h)-1]) {
 				failing++
 			}
 		}
@@ -753,14 +882,72 @@ func dashTiles(recent []store.Job, daily []store.DayCount, cards []dashRepo, ena
 	repos := dashTile{Icon: icon.FolderGit, Label: "Repos", Value: itoa(enabled), Unit: " enabled"}
 	switch {
 	case failing > 0:
-		repos.Chip, repos.ChipTone, repos.ChipHint = itoa(failing)+" failing", layouts.ToneDanger, "repos whose last run failed"
+		repos.Chip, repos.ChipTone, repos.ChipHint = itoa(failing)+" failing", layouts.ToneDanger, "repos whose last finished run failed"
 	case ran > 0:
-		repos.Chip, repos.ChipTone, repos.ChipHint = "all passing", layouts.ToneSuccess, "every repo's last run"
+		repos.Chip, repos.ChipTone, repos.ChipHint = "all passing", layouts.ToneSuccess, "every repo's last finished run"
 	}
 	repos.Lines = append(repos.Lines, [2]string{"Running now: ", itoa(inflight)})
 	repos.Lines = append(repos.Lines, [2]string{"Bound but off: ", itoa(bound - enabled)})
 
 	return []dashTile{rate, run, repos}
+}
+
+// latestJobs is what runs now and then the newest finished jobs, each once.
+func latestJobs(inflight, recent []store.Job) []store.Job {
+	out := slices.Clone(inflight)
+	slices.SortFunc(out, func(a, b store.Job) int { return b.CreatedAt.Compare(a.CreatedAt) })
+	for _, j := range recent {
+		if !slices.ContainsFunc(inflight, func(x store.Job) bool { return x.ID == j.ID }) {
+			out = append(out, j)
+		}
+	}
+	return out
+}
+
+// dayLabel heads a day in the job list.
+func dayLabel(t, now time.Time) string {
+	t, now = t.Local(), now.Local()
+	day := time.Date(t.Year(), t.Month(), t.Day(), 12, 0, 0, 0, time.UTC)
+	today := time.Date(now.Year(), now.Month(), now.Day(), 12, 0, 0, 0, time.UTC)
+	switch today.Sub(day) {
+	case 0:
+		return "Today"
+	case 24 * time.Hour:
+		return "Yesterday"
+	}
+	if t.Year() != now.Year() {
+		return t.Format("Mon, Jan 2 2006")
+	}
+	return t.Format("Mon, Jan 2")
+}
+
+// runBar is one run in a repo's run-time chart.
+type runBar struct {
+	Job    store.Job
+	Height string
+}
+
+// runBars lays a repo's runs out oldest first, each as high as its run time
+// against the longest. A run with no time still shows, as a stub.
+func runBars(jobs []store.Job) []runBar {
+	var longest time.Duration
+	for _, j := range jobs {
+		if !j.InFlight() {
+			longest = max(longest, j.Duration())
+		}
+	}
+	var out []runBar
+	for _, j := range slices.Backward(jobs) {
+		if j.InFlight() {
+			continue
+		}
+		pct := 8.0
+		if longest > 0 {
+			pct = max(pct, float64(j.Duration())*100/float64(longest))
+		}
+		out = append(out, runBar{Job: j, Height: "height: " + strconv.FormatFloat(pct, 'f', 1, 64) + "%"})
+	}
+	return out
 }
 
 func signed(n int) string {
@@ -823,12 +1010,12 @@ func niceCeil(n int) int {
 	}
 }
 
-// repoHistory is each repo's last ten completed runs (skipped and cancelled
+// RepoHistory is each repo's last ten completed runs (skipped and cancelled
 // included; running ones left out), oldest first, from the
 // recent jobs the page already loaded.
 // ponytail: bounded by those 100 recent jobs; a quiet repo next to a busy one
 // shows fewer squares. A per-repo query fixes that if it matters.
-func repoHistory(recent []store.Job) map[string][]store.Job {
+func RepoHistory(recent []store.Job) map[string][]store.Job {
 	out := map[string][]store.Job{}
 	for _, j := range recent {
 		if j.InFlight() || len(out[j.Repo]) >= 10 {

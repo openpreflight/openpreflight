@@ -120,6 +120,60 @@ func (s *Store) RotateSecrets(old *secret.Box) (int, error) {
 		}
 		n++
 	}
+
+	for _, c := range []struct{ table, column string }{
+		{"binding_secrets", "value_enc"},
+		{"settings", "failure_webhook_enc"},
+	} {
+		m, err := s.rotateColumn(old, c.table, c.column)
+		n += m
+		if err != nil {
+			return n, err
+		}
+	}
+	return n, nil
+}
+
+// rotateColumn re-seals one secret column of a table with an id. table and
+// column are constants in this package, never input.
+func (s *Store) rotateColumn(old *secret.Box, table, column string) (int, error) {
+	rows, err := s.db.Query(`SELECT id, ` + column + ` FROM ` + table)
+	if err != nil {
+		return 0, fmt.Errorf("store: rotate %s: %w", table, err)
+	}
+	sealed := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var enc string
+		if err := rows.Scan(&id, &enc); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("store: rotate scan %s: %w", table, err)
+		}
+		sealed[id] = enc
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for id, enc := range sealed {
+		value, already, err := reopen(old, s.box, enc)
+		if err != nil {
+			return n, fmt.Errorf("store: rotate %s %d: %w", table, id, err)
+		}
+		if already {
+			continue
+		}
+		next, err := s.box.Seal(value)
+		if err != nil {
+			return n, err
+		}
+		if _, err := s.db.Exec(`UPDATE `+table+` SET `+column+` = ? WHERE id = ?`, next, id); err != nil {
+			return n, fmt.Errorf("store: rotate %s %d: %w", table, id, err)
+		}
+		n++
+	}
 	return n, nil
 }
 

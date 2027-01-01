@@ -56,6 +56,53 @@ templ Status(label string, tone Tone) {
 	</span>
 }
 
+// Tones is every tone, for the glyph templates the app script copies from.
+var Tones = []Tone{ToneSuccess, ToneDanger, ToneWarning, ToneInfo, ToneLive, ToneNeutral}
+
+func glyphClass(t Tone) string {
+	switch t {
+	case ToneSuccess:
+		return "text-success"
+	case ToneDanger:
+		return "text-destructive"
+	case ToneWarning:
+		return "text-warning"
+	case ToneInfo, ToneLive:
+		return "text-info"
+	default:
+		return "text-muted-foreground"
+	}
+}
+
+// Glyph is a state as a shape, drawn from the four marks in the logo: a check
+// for passed, a dot for running, a ring for waiting, a dash for skipped. The
+// shape differs as well as the colour. It is decoration: the word goes next to
+// it, or in an sr-only span.
+templ Glyph(tone Tone, class string) {
+	<svg viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true" data-tone={ string(tone) } class={ "shrink-0", class }>
+		switch tone {
+			case ToneSuccess:
+				<circle cx="8" cy="8" r="7.5" fill="currentColor"></circle>
+				<path d="m4.9 8.3 2.1 2.1 4.2-4.6" stroke="var(--glyph-ink, var(--card))" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path>
+			case ToneDanger:
+				<circle cx="8" cy="8" r="7.5" fill="currentColor"></circle>
+				<path d="m5.6 5.6 4.8 4.8m0-4.8-4.8 4.8" stroke="var(--glyph-ink, var(--card))" stroke-width="1.7" stroke-linecap="round"></path>
+			case ToneWarning:
+				<circle cx="8" cy="8" r="7.5" fill="currentColor"></circle>
+				<path d="M8 4.4v4.2m0 2.6v.1" stroke="var(--glyph-ink, var(--card))" stroke-width="1.8" stroke-linecap="round"></path>
+			case ToneLive:
+				<circle cx="8" cy="8" r="6.7" stroke="currentColor" stroke-opacity=".28" stroke-width="1.6"></circle>
+				<path class="glyph-spin" d="M8 1.3A6.7 6.7 0 0 1 14.7 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"></path>
+				<circle cx="8" cy="8" r="2.4" fill="currentColor"></circle>
+			case ToneInfo:
+				<circle cx="8" cy="8" r="6.7" stroke="currentColor" stroke-width="1.6" stroke-dasharray="2.6 2.66"></circle>
+			default:
+				<circle cx="8" cy="8" r="6.7" stroke="currentColor" stroke-opacity=".55" stroke-width="1.6"></circle>
+				<path d="M5.4 8h5.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"></path>
+		}
+	</svg>
+}
+
 // Notice is an inline message about a state that persists: a job's error, an
 // instance's last failed check. It stays on the page until the state changes.
 // A toast is for "you just did X"; it is gone in seconds and must never be
@@ -89,13 +136,10 @@ func noticeRole(t Tone) string {
 }
 
 // ListCard is the one container for a list of objects: jobs, repos, Apps,
-// instances, health components. Header, then rows separated by rules.
-//
-// Two tones: the header sits on a muted frame and the content in an inset
-// panel. Every child after the head becomes its own panel, so a toolbar and
-// its list go in one wrapper when they belong together.
+// instances, health components. Header, then rows separated by rules, on one
+// surface: globals.css puts a rule between the parts.
 templ ListCard() {
-	<section data-slot="list-card" class="bg-muted/60 text-card-foreground mb-6 rounded-xl border p-1">
+	<section data-slot="list-card" class="text-card-foreground mb-5 rounded-xl border">
 		{ children... }
 	</section>
 }
@@ -103,7 +147,7 @@ templ ListCard() {
 // ListHead titles a ListCard. count < 0 hides the count. Children are the
 // header's actions (a filter, a link).
 templ ListHead(title string, count int, hint string) {
-	<div data-slot="list-head" class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3 pt-2 pb-2.5">
+	<div data-slot="list-head" class="flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5">
 		<div class="min-w-0">
 			<h2 class="text-sm font-semibold">
 				{ title }

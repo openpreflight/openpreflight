@@ -56,6 +56,10 @@ func TestSettingsSeedAndSave(t *testing.T) {
 	}
 	got.PublicBaseURL = "https://ci.example.com"
 	got.LogRetentionDays = 3
+	if got.DockerOnly {
+		t.Fatal("docker_only must be off until an operator turns it on")
+	}
+	got.DockerOnly = true
 	if err := st.SaveSettings(got); err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +72,7 @@ func TestSettingsSeedAndSave(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again.PublicBaseURL != "https://ci.example.com" || again.LogRetentionDays != 3 {
+	if again.PublicBaseURL != "https://ci.example.com" || again.LogRetentionDays != 3 || !again.DockerOnly {
 		t.Fatalf("settings did not persist: %+v", again)
 	}
 }
@@ -584,6 +588,10 @@ func TestPruneJobsRespectsInFlight(t *testing.T) {
 	old, _ := st.EnqueueJob(JobInput{GitHubAppID: app.ID, Repo: "o/r", SHA: "old", DeliveryID: "d-old"})
 	st.FinishJob(old.ID, JobSuccess, "success", "[]", "")
 	running, _ := st.EnqueueJob(JobInput{GitHubAppID: app.ID, Repo: "o/r", SHA: "new"})
+
+	if err := st.RecordDelivery(Delivery{ID: "d-old", GitHubAppID: app.ID, Outcome: DeliveryQueued, JobID: old.ID}); err != nil {
+		t.Fatal(err)
+	}
 
 	// Backdate the finished job past the retention window.
 	past := formatTime(time.Now().UTC().Add(-48 * time.Hour))

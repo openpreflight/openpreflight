@@ -29,6 +29,8 @@ func defaultSettings() Settings {
 		LogRetentionDays:      14,
 		SkipForkPRs:           true,
 		DefaultRuntime:        "",
+		JobPidsLimit:          4096,
+		RepoCacheMB:           2048,
 	}
 }
 
@@ -38,16 +40,19 @@ func (s *Store) Settings() (Settings, error) {
 	var (
 		out         Settings
 		skipForks   int
+		dockerOnly  int
 		scanErr     error
 		selectQuery = `SELECT public_base_url, default_check_name, default_pipeline_file,
 			default_timeout_seconds, max_concurrent_jobs, max_log_bytes, max_workspace_bytes,
-			log_retention_days, skip_fork_prs, default_runtime
+			log_retention_days, skip_fork_prs, default_runtime, docker_only,
+			job_memory_mb, job_cpus, job_pids_limit, repo_cache_mb
 			FROM settings WHERE id = 1`
 	)
 	scanErr = s.db.QueryRow(selectQuery).Scan(
 		&out.PublicBaseURL, &out.DefaultCheckName, &out.DefaultPipelineFile,
 		&out.DefaultTimeoutSeconds, &out.MaxConcurrentJobs, &out.MaxLogBytes,
-		&out.MaxWorkspaceBytes, &out.LogRetentionDays, &skipForks, &out.DefaultRuntime,
+		&out.MaxWorkspaceBytes, &out.LogRetentionDays, &skipForks, &out.DefaultRuntime, &dockerOnly,
+		&out.JobMemoryMB, &out.JobCPUs, &out.JobPidsLimit, &out.RepoCacheMB,
 	)
 	if errors.Is(scanErr, sql.ErrNoRows) {
 		d := defaultSettings()
@@ -60,6 +65,7 @@ func (s *Store) Settings() (Settings, error) {
 		return Settings{}, fmt.Errorf("store: settings: %w", scanErr)
 	}
 	out.SkipForkPRs = skipForks != 0
+	out.DockerOnly = dockerOnly != 0
 	return out, nil
 }
 
@@ -67,11 +73,12 @@ func (s *Store) seedSettings(v Settings) error {
 	ts := formatTime(now())
 	_, err := s.db.Exec(`INSERT OR IGNORE INTO settings (id, public_base_url, default_check_name,
 		default_pipeline_file, default_timeout_seconds, max_concurrent_jobs, max_log_bytes,
-		max_workspace_bytes, log_retention_days, skip_fork_prs, default_runtime, created_at, updated_at)
-		VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		max_workspace_bytes, log_retention_days, skip_fork_prs, default_runtime, docker_only,
+		job_memory_mb, job_cpus, job_pids_limit, repo_cache_mb, created_at, updated_at)
+		VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		v.PublicBaseURL, v.DefaultCheckName, v.DefaultPipelineFile, v.DefaultTimeoutSeconds,
 		v.MaxConcurrentJobs, v.MaxLogBytes, v.MaxWorkspaceBytes, v.LogRetentionDays,
-		boolInt(v.SkipForkPRs), v.DefaultRuntime, ts, ts)
+		boolInt(v.SkipForkPRs), v.DefaultRuntime, boolInt(v.DockerOnly), v.JobMemoryMB, v.JobCPUs, v.JobPidsLimit, v.RepoCacheMB, ts, ts)
 	if err != nil {
 		return fmt.Errorf("store: seed settings: %w", err)
 	}
@@ -87,10 +94,11 @@ func (s *Store) SaveSettings(v Settings) error {
 	_, err := s.db.Exec(`UPDATE settings SET public_base_url = ?, default_check_name = ?,
 		default_pipeline_file = ?, default_timeout_seconds = ?, max_concurrent_jobs = ?,
 		max_log_bytes = ?, max_workspace_bytes = ?, log_retention_days = ?,
-		skip_fork_prs = ?, default_runtime = ?, updated_at = ? WHERE id = 1`,
+		skip_fork_prs = ?, default_runtime = ?, docker_only = ?, job_memory_mb = ?, job_cpus = ?,
+		job_pids_limit = ?, repo_cache_mb = ?, updated_at = ? WHERE id = 1`,
 		v.PublicBaseURL, v.DefaultCheckName, v.DefaultPipelineFile, v.DefaultTimeoutSeconds,
 		v.MaxConcurrentJobs, v.MaxLogBytes, v.MaxWorkspaceBytes, v.LogRetentionDays,
-		boolInt(v.SkipForkPRs), v.DefaultRuntime, formatTime(now()))
+		boolInt(v.SkipForkPRs), v.DefaultRuntime, boolInt(v.DockerOnly), v.JobMemoryMB, v.JobCPUs, v.JobPidsLimit, v.RepoCacheMB, formatTime(now()))
 	if err != nil {
 		return fmt.Errorf("store: save settings: %w", err)
 	}

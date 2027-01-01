@@ -54,7 +54,8 @@ type Server struct {
 	// admin exists, so it is empty on every instance that has finished setup.
 	setupToken string
 
-	logins loginLimiter
+	logins   loginLimiter
+	rejected rejections
 }
 
 // New builds the server.
@@ -95,6 +96,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /runs/{id}", s.pageRun)
 	mux.Handle("GET /assets/css/output.css", web.CSSHandler())
 	mux.Handle("GET /assets/brand/logo.svg", web.LogoHandler())
+	mux.Handle("GET /assets/js/app.js", web.AppJSHandler())
+	mux.Handle("GET /assets/fonts/{file}", web.FontHandler())
 	mux.Handle("GET /components/{bundle}", components.ScriptsHandler())
 
 	// Unauthenticated entry points.
@@ -109,11 +112,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /settings", s.guard(s.pageSettings))
 	mux.HandleFunc("GET /settings/runner", s.guard(s.pageSettingsRunner))
 	mux.HandleFunc("GET /settings/logs", s.guard(s.pageSettingsLogs))
+	mux.HandleFunc("GET /settings/notifications", s.guard(s.pageSettingsNotifications))
+	mux.HandleFunc("GET /settings/tokens", s.guardSession(s.pageSettingsTokens))
 	mux.HandleFunc("GET /settings/admin", s.guard(s.pageSettingsAdmin))
 	mux.HandleFunc("GET /coolify", s.guard(s.pageCoolify))
 	mux.HandleFunc("GET /github-apps", s.guard(s.pageGitHubApps))
 	mux.HandleFunc("GET /github-apps/new", s.guard(s.pageGitHubAppsNew))
 	mux.HandleFunc("GET /github-apps/{id}/edit", s.guard(s.pageGitHubAppsEdit))
+	mux.HandleFunc("GET /deliveries", s.guard(s.pageDeliveries))
 	mux.HandleFunc("GET /repos", s.guard(s.pageRepos))
 	mux.HandleFunc("GET /repos/pick", s.guard(s.pageReposPick))
 	mux.HandleFunc("GET /repos/new", s.guard(s.pageReposNew))
@@ -127,7 +133,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/settings", s.guard(s.getSettings))
 	mux.HandleFunc("PATCH /api/v1/settings", s.guard(s.patchSettings))
 	mux.HandleFunc("POST /api/v1/settings", s.guard(s.patchSettings))
-	mux.HandleFunc("POST /api/v1/password", s.guard(s.changePassword))
+	mux.HandleFunc("GET /api/v1/tokens", s.guardSession(s.listTokens))
+	mux.HandleFunc("POST /api/v1/tokens", s.guardSession(s.createToken))
+	mux.HandleFunc("DELETE /api/v1/tokens/{id}", s.guardSession(s.deleteToken))
+	mux.HandleFunc("POST /api/v1/tokens/{id}/delete", s.guardSession(s.deleteToken))
+	mux.HandleFunc("GET /api/v1/failure-webhook", s.guard(s.getFailureWebhook))
+	mux.HandleFunc("PUT /api/v1/failure-webhook", s.guard(s.setFailureWebhook))
+	mux.HandleFunc("POST /api/v1/failure-webhook", s.guard(s.setFailureWebhook))
+	mux.HandleFunc("DELETE /api/v1/failure-webhook", s.guard(s.deleteFailureWebhook))
+	mux.HandleFunc("POST /api/v1/failure-webhook/delete", s.guard(s.deleteFailureWebhook))
+	mux.HandleFunc("POST /api/v1/failure-webhook/test", s.guard(s.testFailureWebhook))
+	mux.HandleFunc("POST /api/v1/password", s.guardSession(s.changePassword))
 
 	mux.HandleFunc("GET /api/v1/coolify", s.guard(s.listCoolify))
 	mux.HandleFunc("POST /api/v1/coolify", s.guard(s.createCoolify))
@@ -144,7 +160,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/github-apps", s.guard(s.listApps))
 	mux.HandleFunc("POST /api/v1/github-apps", s.guard(s.createApp))
 	mux.HandleFunc("POST /api/v1/github-apps/manifest/start", s.guard(s.startAppManifest))
-	mux.HandleFunc("GET /api/v1/github-apps/manifest/callback", s.guard(s.callbackAppManifest))
+	mux.HandleFunc("GET /api/v1/github-apps/manifest/callback", s.guardSession(s.callbackAppManifest))
 	mux.HandleFunc("PATCH /api/v1/github-apps/{id}", s.guard(s.updateApp))
 	mux.HandleFunc("POST /api/v1/github-apps/{id}", s.guard(s.updateApp))
 	mux.HandleFunc("POST /api/v1/github-apps/{id}/test", s.guard(s.testApp))
@@ -152,12 +168,21 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/github-apps/{id}", s.guard(s.deleteApp))
 	mux.HandleFunc("POST /api/v1/github-apps/{id}/delete", s.guard(s.deleteApp))
 
+	mux.HandleFunc("GET /api/v1/deliveries", s.guard(s.listDeliveries))
 	mux.HandleFunc("GET /api/v1/bindings", s.guard(s.listBindings))
 	mux.HandleFunc("PUT /api/v1/bindings", s.guard(s.upsertBinding))
 	mux.HandleFunc("POST /api/v1/bindings", s.guard(s.upsertBinding))
 	mux.HandleFunc("POST /api/v1/bindings/bulk", s.guard(s.bulkBindings))
 	mux.HandleFunc("POST /api/v1/bindings/{id}/toggle", s.guard(s.toggleBinding))
 	mux.HandleFunc("POST /api/v1/bindings/{id}/resolve", s.guard(s.resolveBindingAPI))
+	mux.HandleFunc("POST /api/v1/bindings/{id}/run", s.guard(s.runBinding))
+	mux.HandleFunc("DELETE /api/v1/bindings/{id}/cache", s.guard(s.clearCache))
+	mux.HandleFunc("POST /api/v1/bindings/{id}/cache/delete", s.guard(s.clearCache))
+	mux.HandleFunc("GET /api/v1/bindings/{id}/secrets", s.guard(s.listSecrets))
+	mux.HandleFunc("PUT /api/v1/bindings/{id}/secrets", s.guard(s.setSecret))
+	mux.HandleFunc("POST /api/v1/bindings/{id}/secrets", s.guard(s.setSecret))
+	mux.HandleFunc("DELETE /api/v1/bindings/{id}/secrets/{name}", s.guard(s.deleteSecret))
+	mux.HandleFunc("POST /api/v1/bindings/{id}/secrets/{name}/delete", s.guard(s.deleteSecret))
 	mux.HandleFunc("DELETE /api/v1/bindings/{id}", s.guard(s.deleteBinding))
 	mux.HandleFunc("POST /api/v1/bindings/{id}/delete", s.guard(s.deleteBinding))
 
@@ -274,6 +299,36 @@ func (r *statusRecorder) WriteHeader(code int) {
 	r.ResponseWriter.WriteHeader(code)
 }
 
+// via is how a request proved who it is from, which decides what it may do.
+type via int
+
+const (
+	viaCookie    via = iota // a browser session
+	viaBearer               // a session token in the Authorization header
+	viaToken                // an API token with full access
+	viaReadToken            // an API token that may only read
+)
+
+// guardSession is guard without API tokens. A token must not be able to make
+// another one, or to change the password: then revoking it would end nothing.
+func (s *Server) guardSession(next func(http.ResponseWriter, *http.Request, store.User)) http.HandlerFunc {
+	return s.guard(func(w http.ResponseWriter, r *http.Request, user store.User) {
+		if _, how, _ := s.authenticate(r); how == viaToken || how == viaReadToken {
+			s.forbidToken(w, r, "an API token cannot do this; sign in instead")
+			return
+		}
+		next(w, r, user)
+	})
+}
+
+func (s *Server) forbidToken(w http.ResponseWriter, r *http.Request, why string) {
+	if wantsJSON(r) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": why})
+		return
+	}
+	http.Error(w, why, http.StatusForbidden)
+}
+
 // guard requires authentication, and CSRF for cookie-authenticated writes.
 func (s *Server) guard(next func(http.ResponseWriter, *http.Request, store.User)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -293,7 +348,7 @@ func (s *Server) guard(next func(http.ResponseWriter, *http.Request, store.User)
 			http.Redirect(w, r, "/setup", http.StatusSeeOther)
 			return
 		}
-		user, viaCookie, ok := s.authenticate(r)
+		user, how, ok := s.authenticate(r)
 		if !ok {
 			if wantsJSON(r) {
 				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
@@ -304,9 +359,13 @@ func (s *Server) guard(next func(http.ResponseWriter, *http.Request, store.User)
 		}
 		// Bearer callers carry no ambient cookie, so they cannot be tricked by a
 		// cross-site form; CSRF applies to cookie sessions only.
-		if viaCookie && isUnsafe(r.Method) && !s.csrfOK(r) {
+		if how == viaCookie && isUnsafe(r.Method) && !s.csrfOK(r) {
 			s.reply(w, r, http.StatusForbidden, map[string]string{"error": "csrf token mismatch"},
 				"", "Your session expired or the form was stale. Try again.", "err")
+			return
+		}
+		if how == viaReadToken && isUnsafe(r.Method) {
+			s.forbidToken(w, r, "this API token can only read")
 			return
 		}
 		next(w, r, user)
@@ -322,22 +381,26 @@ func isUnsafe(method string) bool {
 	}
 }
 
-// authenticate resolves a session cookie or a Bearer session token.
-func (s *Server) authenticate(r *http.Request) (store.User, bool, bool) {
+// authenticate resolves a session cookie, or a Bearer session or API token.
+func (s *Server) authenticate(r *http.Request) (store.User, via, bool) {
 	if c, err := r.Cookie(sessionCookie); err == nil && c.Value != "" {
 		if u, err := s.store.UserBySession(c.Value); err == nil {
-			return u, true, true
+			return u, viaCookie, true
 		}
 	}
-	// The CLI uses the same opaque session token as a Bearer credential; there
-	// are no separate API tokens in v1.
 	if authz := r.Header.Get("Authorization"); strings.HasPrefix(authz, "Bearer ") {
 		token := strings.TrimSpace(strings.TrimPrefix(authz, "Bearer "))
 		if u, err := s.store.UserBySession(token); err == nil {
-			return u, false, true
+			return u, viaBearer, true
+		}
+		if u, t, err := s.store.UserByAPIToken(token); err == nil {
+			if t.ReadOnly {
+				return u, viaReadToken, true
+			}
+			return u, viaToken, true
 		}
 	}
-	return store.User{}, false, false
+	return store.User{}, viaCookie, false
 }
 
 func (s *Server) csrfOK(r *http.Request) bool {
@@ -448,6 +511,16 @@ func (in *input) Str(key string) string {
 		return ""
 	}
 	return strings.TrimSpace(in.form.Get(key))
+}
+
+// Raw returns a string exactly as sent. Str trims, which would corrupt a value
+// whose spaces or final newline matter.
+func (in *input) Raw(key string) string {
+	if in.json != nil {
+		v, _ := in.json[key].(string)
+		return v
+	}
+	return in.form.Get(key)
 }
 
 // Has reports whether the key was supplied at all, which is how PATCH tells

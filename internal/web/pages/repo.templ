@@ -1,10 +1,13 @@
 package pages
 
 import (
+	"github.com/openpreflight/openpreflight/internal/store"
 	"github.com/openpreflight/openpreflight/internal/web"
 	"github.com/openpreflight/openpreflight/internal/web/components/button"
 	"github.com/openpreflight/openpreflight/internal/web/components/empty"
 	"github.com/openpreflight/openpreflight/internal/web/components/icon"
+	"github.com/openpreflight/openpreflight/internal/web/components/input"
+	"github.com/openpreflight/openpreflight/internal/web/components/textarea"
 	"github.com/openpreflight/openpreflight/internal/web/layouts"
 )
 
@@ -15,7 +18,6 @@ templ Repo(p web.Page) {
 	{{ m := asMap(p.Data) }}
 	{{ b := bindingKeyOf(m, "Binding") }}
 	{{ jobs := jobsOf(m) }}
-	{{ last := jobOf(m) }}
 	@layouts.Shell(p) {
 		@layouts.PageHead(b.Repo, repoSubtitle(b)) {
 			@button.Button(button.Props{Href: "/repos/" + itoa64(b.ID) + "/resolve", Variant: button.VariantOutline, Size: button.SizeSm}) {
@@ -25,60 +27,45 @@ templ Repo(p web.Page) {
 				Edit
 			}
 		}
-		<div class="grid gap-x-6 lg:grid-cols-2">
-			@layouts.ListCard() {
-				@layouts.ListHead("Last run", -1, "")
-				<div class="p-4">
-					if last.ID != "" {
-						<div class="mb-3 flex flex-wrap items-center gap-2 text-sm">
-							@StatusBadge(last)
-							<a class="font-medium hover:underline" href={ templ.SafeURL("/runs/" + last.ID) }>{ jobRefLabel(last) }</a>
-							<span class="text-muted-foreground font-mono text-xs">{ web.ShortSHA(last.SHA) }</span>
-						</div>
-						@detailList() {
-							@detailRow("Duration") {
-								if last.StartedAt != nil {
-									<span class="tabular-nums">{ web.HumanDuration(last.Duration()) }</span>
-								} else {
-									<span class="text-muted-foreground">{ "-" }</span>
-								}
-							}
-							@detailRow("When") {
-								{ web.Ago(last.CreatedAt) }
-							}
-							@detailRow("Trigger") {
-								{ eventLabel(last) }
-							}
-							if repoFailureReason(last) != "" {
-								@detailRow("Why") {
-									<span class={ whyClass(last) }>{ repoFailureReason(last) }</span>
-								}
-							}
+		<div class="grid items-start gap-x-5 xl:grid-cols-[minmax(0,1fr)_21rem]">
+			<div class="min-w-0" data-live-part="runs">
+				if bars := runBars(jobs); len(bars) > 1 {
+					@repoRunTimes(bars)
+				}
+				@layouts.ListCard() {
+					@layouts.ListHead("Recent runs", -1, "") {
+						@button.Button(button.Props{Href: "/jobs?repo=" + b.Repo, Variant: button.VariantLink, Size: button.SizeSm, Class: "h-auto px-0"}) {
+							All runs
 						}
+					}
+					if len(jobs) > 0 {
+						@jobList(p, jobs, false)
 					} else {
 						@empty.Empty(empty.Props{Class: emptyInCardClass}) {
 							@empty.Header() {
 								@empty.Media(empty.MediaProps{Variant: empty.MediaVariantIcon}) {
-									@icon.Github()
+									@icon.GitBranch()
 								}
 								@empty.Title() {
 									No runs yet
 								}
 								@empty.Description() {
-									Push a commit, or re-run an existing one, and the Check Run appears here.
+									Push a commit, or use Run now, and the Check Run appears here.
 								}
 							}
 						}
 					}
-				</div>
-			}
-			@layouts.ListCard() {
-				@layouts.ListHead("Configuration", -1, "")
-				<div class="p-4">
+				}
+			</div>
+			<div class="min-w-0">
+				if b.Enabled {
+					@repoRunNow(p, b)
+				}
+				@layouts.ListCard() {
+					@layouts.ListHead("Configuration", -1, "") {
+						@bindingStatus(b.Enabled)
+					}
 					@detailList() {
-						@detailRow("Enabled") {
-							@bindingStatus(b.Enabled)
-						}
 						@detailRow("Branches") {
 							<span class="font-mono">{ orAll(b.Branches) }</span>
 						}
@@ -94,21 +81,120 @@ templ Repo(p web.Page) {
 						@detailRow("Empty pipeline") {
 							{ orDefault(b.OnEmptyPipeline, "skip") }
 						}
+						@detailRow("Cache") {
+							<span class="flex items-center justify-between gap-2">
+								if b.Cache {
+									on
+									@layouts.Confirm(layouts.ConfirmProps{
+										ID:           "clear-cache",
+										Token:        p.CSRFToken,
+										Action:       "/api/v1/bindings/" + itoa64(b.ID) + "/cache/delete",
+										Trigger:      "Clear",
+										TriggerClass: "-my-1 h-6 px-2 text-xs",
+										Title:        "Clear the cache?",
+										Description:  "The next job downloads its packages again.",
+										Confirm:      "Clear the cache",
+									})
+								} else {
+									off
+								}
+							</span>
+						}
 					}
-				</div>
+				}
+				@repoSecrets(p, b, secretsOf(m))
+			</div>
+		</div>
+	}
+}
+
+// repoRunTimes is the last runs as bars: the height is the run time, the
+// colour the result. A repo that gets slower shows it before anyone notices.
+templ repoRunTimes(bars []runBar) {
+	@layouts.ListCard() {
+		@layouts.ListHead("Run time", -1, "") {
+			<span class="text-muted-foreground text-xs">Last { itoa(len(bars)) } runs, newest on the right</span>
+		}
+		<div class="flex h-24 items-end gap-1 px-4 pt-4 pb-3 sm:gap-1.5">
+			for _, b := range bars {
+				<a
+					href={ templ.SafeURL("/runs/" + b.Job.ID) }
+					class="group flex h-full min-w-0 flex-1 items-end"
+					title={ runBarTitle(b.Job) }
+					aria-label={ runBarTitle(b.Job) }
+				>
+					<span class={ "w-full rounded-[3px] transition-opacity group-hover:opacity-70", historyClass(b.Job) } style={ b.Height }></span>
+				</a>
 			}
 		</div>
-		@layouts.ListCard() {
-			@layouts.ListHead("Recent runs", len(jobs), "") {
-				@button.Button(button.Props{Href: "/jobs?repo=" + b.Repo, Variant: button.VariantLink, Size: button.SizeSm, Class: "h-auto px-0"}) {
-					All runs
+	}
+}
+
+func runBarTitle(j store.Job) string {
+	s := web.JobStatusLabel(j)
+	if j.StartedAt != nil && finished(j) {
+		s += " in " + web.HumanDuration(j.Duration())
+	}
+	return s + " · " + jobRefLabel(j) + " · " + web.Ago(j.CreatedAt)
+}
+
+// repoRunNow runs the head of a branch without a push.
+templ repoRunNow(p web.Page, b store.RepoBinding) {
+	@layouts.ListCard() {
+		@layouts.ListHead("Run now", -1, "The newest commit of a branch, without a push.")
+		<form method="post" action={ templ.SafeURL("/api/v1/bindings/" + itoa64(b.ID) + "/run") } class="flex items-center gap-2 px-4 py-3">
+			@layouts.CSRF(p.CSRFToken)
+			<label for="run_branch" class="sr-only">Branch to run</label>
+			@input.Input(input.Props{ID: "run_branch", Name: "branch", Type: "text", Class: "h-8 font-mono text-xs", Placeholder: "default branch", Attributes: templ.Attributes{"autocomplete": "off", "spellcheck": "false", "autocapitalize": "none"}})
+			@button.Button(button.Props{Type: button.TypeSubmit, Size: button.SizeSm}) {
+				Run
+			}
+		</form>
+	}
+}
+
+// repoSecrets lists a repository's secrets by name and adds one. There is
+// nothing to reveal: the server does not send a value back.
+templ repoSecrets(p web.Page, b store.RepoBinding, secrets []store.BindingSecret) {
+	@layouts.ListCard() {
+		@layouts.ListHead("Secrets", len(secrets), "Environment variables for this repo's jobs. Encrypted, hidden in logs, never given to forks.")
+		if len(secrets) > 0 {
+			@layouts.List() {
+				for _, s := range secrets {
+					<li class="flex items-center gap-3 py-2 pr-2 pl-4">
+						<div class="min-w-0 flex-1">
+							<p class="font-mono text-xs break-all">{ s.Name }</p>
+							<p class="text-muted-foreground mt-0.5 text-xs">Updated { web.Ago(s.UpdatedAt) }</p>
+						</div>
+						@layouts.Confirm(layouts.ConfirmProps{
+							ID:          "del-secret-" + s.Name,
+							Token:       p.CSRFToken,
+							Action:      "/api/v1/bindings/" + itoa64(b.ID) + "/secrets/" + s.Name + "/delete",
+							Trigger:     "Remove",
+							Title:       "Remove " + s.Name + "?",
+							Description: "Jobs that start from now on do not get it. The value cannot be recovered.",
+						})
+					</li>
 				}
 			}
-			if len(jobs) > 0 {
-				@jobList(p, jobs, false)
-			} else {
-				<p class="text-muted-foreground px-4 py-8 text-center text-sm">No runs yet.</p>
-			}
 		}
+		<details class="group">
+			<summary class="hover:bg-muted/50 flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm font-medium [&::-webkit-details-marker]:hidden">
+				@icon.Plus(icon.Props{Class: "text-muted-foreground size-4 transition-transform group-open:rotate-45"})
+				Add a secret
+			</summary>
+			<form method="post" action={ templ.SafeURL("/api/v1/bindings/" + itoa64(b.ID) + "/secrets") } autocomplete="off" class="flex flex-col gap-4 px-4 pt-1 pb-4">
+				@layouts.CSRF(p.CSRFToken)
+				@authField("secret_name", "Name", "A name that exists is replaced.") {
+					@input.Input(input.Props{ID: "secret_name", Name: "name", Type: "text", Class: "font-mono", Required: true, Placeholder: "NPM_TOKEN", Attributes: templ.Attributes{"autocomplete": "off", "spellcheck": "false", "autocapitalize": "none", "pattern": "[A-Za-z_][A-Za-z0-9_]*"}})
+				}
+				@authField("secret_value", "Value", "It cannot be shown again after you save it.") {
+					@textarea.Textarea(textarea.Props{ID: "secret_value", Name: "value", Class: "font-mono text-xs", Rows: 2, Attributes: templ.Attributes{"required": true, "autocomplete": "off", "spellcheck": "false"}})
+				}
+				@button.Button(button.Props{Type: button.TypeSubmit, Size: button.SizeSm, Class: "self-start"}) {
+					Save secret
+				}
+			</form>
+		</details>
 	}
 }

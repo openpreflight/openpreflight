@@ -996,7 +996,7 @@ func coolifyForm(p web.Page, editing bool, edit store.CoolifyInstance, alone boo
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 26, "<details id=\"add\" data-slot=\"list-card\" class=\"group bg-muted/60 text-card-foreground mb-6 scroll-mt-20 rounded-xl border p-1\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 26, "<details id=\"add\" data-slot=\"list-card\" class=\"group bg-card text-card-foreground mb-5 scroll-mt-20 overflow-hidden rounded-xl border shadow-[0_1px_2px_rgb(26_29_25/0.04)]\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1006,7 +1006,7 @@ func coolifyForm(p web.Page, editing bool, edit store.CoolifyInstance, alone boo
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 28, "><summary data-slot=\"list-head\" class=\"flex cursor-pointer list-none items-center gap-2 px-3 pt-2 pb-2.5 [&::-webkit-details-marker]:hidden\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 28, "><summary data-slot=\"list-head\" class=\"flex cursor-pointer list-none items-center gap-2 px-4 py-3 [&::-webkit-details-marker]:hidden\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

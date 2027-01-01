@@ -212,3 +212,65 @@ exit 1
 type ioDiscard struct{}
 
 func (ioDiscard) Write(p []byte) (int, error) { return len(p), nil }
+
+// A command line is readable by every process on the host, so a secret's value
+// must reach docker through the environment and only its name through argv.
+func TestDockerRunKeepsSecretsOffTheCommandLine(t *testing.T) {
+	bin := writeFakeDocker(t, `echo "argv: $*"; echo "env: $NPM_TOKEN"`)
+	var out strings.Builder
+	res := Docker{Bin: bin, Image: "node:24"}.Run(context.Background(), Step{
+		Name: "test", Command: "true", Dir: t.TempDir(), Secrets: []string{"NPM_TOKEN=s3cret=token"},
+	}, &out)
+	if !res.OK() {
+		t.Fatalf("result: %+v", res)
+	}
+	argv, env, _ := strings.Cut(out.String(), "env: ")
+	if strings.Contains(argv, "s3cret") || !strings.Contains(argv, "--env NPM_TOKEN ") {
+		t.Fatalf("argv: %s", argv)
+	}
+	if strings.TrimSpace(env) != "s3cret=token" {
+		t.Fatalf("docker's environment has %q", env)
+	}
+}
+
+func TestDockerRunAppliesLimits(t *testing.T) {
+	bin := writeFakeDocker(t, `echo "$*"`)
+	run := func(l Limits) string {
+		var out strings.Builder
+		Docker{Bin: bin, Image: "node:24", Limits: l}.Run(context.Background(), Step{
+			Name: "test", Command: "true", Dir: t.TempDir(),
+		}, &out)
+		return out.String()
+	}
+	got := run(Limits{MemoryMB: 2048, CPUs: 1.5, Pids: 512})
+	if want := "--memory 2048m --memory-swap 2048m --cpus 1.5 --pids-limit 512 "; !strings.Contains(got, want) {
+		t.Fatalf("argv %q does not have %q", got, want)
+	}
+	for _, flag := range []string{"--memory", "--cpus", "--pids-limit"} {
+		if got := run(Limits{}); strings.Contains(got, flag) {
+			t.Errorf("no limit should mean no %s: %q", flag, got)
+		}
+	}
+}
+
+func TestDockerRunMountsTheCache(t *testing.T) {
+	bin := writeFakeDocker(t, `echo "$*"`)
+	cache := t.TempDir()
+	run := func(dir string) string {
+		var out strings.Builder
+		Docker{Bin: bin, Image: "node:24"}.Run(context.Background(), Step{
+			Name: "test", Command: "true", Dir: t.TempDir(), Cache: dir,
+			Env: BaseEnv("/host/workspace", nil),
+		}, &out)
+		return out.String()
+	}
+	got := run(cache)
+	for _, want := range []string{"--volume " + cache + ":/cache ", "--env CI_CACHE_DIR=/cache ", "--env npm_config_cache=/cache/npm ", "--env GOMODCACHE=/cache/go-mod "} {
+		if !strings.Contains(got, want) {
+			t.Errorf("argv %q does not have %q", got, want)
+		}
+	}
+	if got := run(""); strings.Contains(got, "/cache") || strings.Contains(got, "CI_CACHE_DIR") {
+		t.Errorf("no cache asked for: %q", got)
+	}
+}

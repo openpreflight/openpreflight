@@ -1,6 +1,8 @@
 package pages
 
 import (
+	"time"
+
 	"github.com/openpreflight/openpreflight/internal/store"
 	"github.com/openpreflight/openpreflight/internal/web"
 	"github.com/openpreflight/openpreflight/internal/web/components/button"
@@ -20,53 +22,57 @@ templ jobList(p web.Page, jobs []store.Job, showRepo bool) {
 	}
 }
 
-// jobRow: status, what ran, how long, when, and the one action a reader of a
-// red row wants. The whole row opens the run.
+// jobDays is a job list with a heading where the day changes.
+templ jobDays(p web.Page, jobs []store.Job) {
+	@layouts.List() {
+		for i, j := range jobs {
+			if i == 0 || dayLabel(j.CreatedAt, time.Now()) != dayLabel(jobs[i-1].CreatedAt, time.Now()) {
+				<li class="bg-muted/40 text-muted-foreground px-4 py-1.5 text-xs font-medium">{ dayLabel(j.CreatedAt, time.Now()) }</li>
+			}
+			@jobRow(p, j, true)
+		}
+	}
+}
+
+// jobRow: the state as a shape, what ran and why it did not pass, how long,
+// when, and the one action a reader of a red row wants. The whole row opens
+// the run.
 templ jobRow(p web.Page, j store.Job, showRepo bool) {
-	<li class="relative grid grid-cols-[0.5rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3 transition-colors hover:bg-muted/40 sm:grid-cols-[6rem_minmax(0,1fr)_4.5rem_5.5rem_4.5rem]">
-		<div>
-			// A phone has no room for a pill column: a dot, with the word for
-			// screen readers and on hover.
-			<span class={ "block size-2 rounded-full sm:hidden", jobDotClass(j) } title={ web.JobStatusLabel(j) }>
-				<span class="sr-only">{ web.JobStatusLabel(j) }</span>
-			</span>
-			<span class="hidden sm:inline-flex" aria-hidden="true">
-				@StatusBadge(j)
-			</span>
-		</div>
-		<div class="min-w-0">
-			<a class="row-link block truncate text-sm font-medium" href={ templ.SafeURL("/runs/" + j.ID) }>
+	<li class="relative flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-muted/50">
+		<span class="self-start pt-0.5" title={ web.JobStatusLabel(j) }>
+			@layouts.Glyph(jobTone(j), toneText(j))
+			<span class="sr-only">{ web.JobStatusLabel(j) }</span>
+		</span>
+		<div class="min-w-0 flex-1">
+			<div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
 				if showRepo {
-					{ j.Repo }
+					<a class="row-link min-w-0 truncate text-sm font-medium" href={ templ.SafeURL("/runs/" + j.ID) }>{ j.Repo }</a>
+					@refChip(j)
 				} else {
-					{ jobRefLabel(j) }
+					<a class="row-link min-w-0 truncate text-sm font-medium" href={ templ.SafeURL("/runs/" + j.ID) }>{ jobRefLabel(j) }</a>
 				}
-			</a>
-			<p class="text-muted-foreground mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs">
-				if showRepo {
-					<span class="truncate">{ jobRefLabel(j) }</span>
-					<span aria-hidden="true">·</span>
+				if j.IsFork {
+					@layouts.Status("fork", layouts.ToneNeutral)
 				}
-				<span class="font-mono">{ web.ShortSHA(j.SHA) }</span>
+			</div>
+			<p class="text-muted-foreground mt-0.5 flex min-w-0 items-center gap-x-1.5 text-xs">
+				<span class="shrink-0 font-mono">{ web.ShortSHA(j.SHA) }</span>
 				<span aria-hidden="true">·</span>
-				<span>{ eventLabel(j) }</span>
-				<span class="sm:hidden" aria-hidden="true">·</span>
-				<span class="tabular-nums sm:hidden">{ web.Ago(j.CreatedAt) }</span>
+				<span class="shrink-0">{ eventLabel(j) }</span>
+				if why := rowNote(j); why != "" {
+					<span aria-hidden="true">·</span>
+					<span class={ "min-w-0 truncate", whyClass(j) } title={ why }>{ why }</span>
+				}
 			</p>
-			if why := repoFailureReason(j); why != "" {
-				<p class={ "mt-0.5 truncate text-xs", whyClass(j) } title={ why }>{ why }</p>
-			}
 		</div>
-		<div class="text-muted-foreground hidden text-right text-xs tabular-nums sm:block">
-			if j.StartedAt != nil {
-				{ web.HumanDuration(j.Duration()) }
-			} else {
-				{ "—" }
-			}
+		<div class="text-muted-foreground flex shrink-0 flex-col items-end text-xs tabular-nums sm:flex-row sm:items-center">
+			<span class="sm:w-16 sm:text-right">
+				@elapsed(j)
+			</span>
+			<span class="sm:w-20 sm:text-right">{ web.Ago(j.CreatedAt) }</span>
 		</div>
-		<div class="text-muted-foreground hidden text-right text-xs tabular-nums sm:block">{ web.Ago(j.CreatedAt) }</div>
-		<div class="relative z-10 flex items-center justify-end gap-0.5">
-			if p.User != nil {
+		if p.User != nil {
+			<div class="relative z-10 flex w-16 shrink-0 items-center justify-end max-sm:w-auto max-sm:min-w-8">
 				if jobInFlight(j) {
 					// A row in a long list is the easiest place in this app to
 					// mis-click, and the rows either side are a different run.
@@ -75,14 +81,14 @@ templ jobRow(p web.Page, j store.Job, showRepo bool) {
 						Token:        p.CSRFToken,
 						Action:       "/api/v1/jobs/" + j.ID + "/cancel",
 						Trigger:      "Cancel",
-						TriggerClass: "text-destructive",
+						TriggerClass: "text-muted-foreground hover:text-destructive max-sm:px-1 max-sm:text-xs",
 						Title:        "Cancel this run?",
 						Description:  cancelJobDescription(j),
 						Confirm:      "Cancel the run",
 						Dismiss:      "Keep running",
 					})
 				} else {
-					<form method="post" action={ templ.SafeURL("/api/v1/jobs/" + j.ID + "/rerun") } class="m-0">
+					<form method="post" action={ templ.SafeURL("/api/v1/jobs/" + j.ID + "/rerun") } class="row-action m-0">
 						@layouts.CSRF(p.CSRFToken)
 						@button.Button(button.Props{
 							Type:       button.TypeSubmit,
@@ -95,24 +101,20 @@ templ jobRow(p web.Page, j store.Job, showRepo bool) {
 						}
 					</form>
 				}
-			}
-		</div>
+			</div>
+		}
 	</li>
 }
 
-// jobDotClass colours the phone-width status dot like the pill it stands in for.
-func jobDotClass(j store.Job) string {
-	switch jobTone(j) {
-	case layouts.ToneSuccess:
-		return "bg-success"
-	case layouts.ToneDanger:
-		return "bg-destructive"
-	case layouts.ToneLive:
-		return "bg-info dot-live"
-	case layouts.ToneInfo:
-		return "bg-info"
+// rowNote is the word after the commit for a run that did not simply pass.
+func rowNote(j store.Job) string {
+	if why := repoFailureReason(j); why != "" {
+		return why
 	}
-	return "bg-muted-foreground/50"
+	if j.Status == store.JobCancelled || j.Status == store.JobQueued {
+		return web.JobStatusLabel(j)
+	}
+	return ""
 }
 
 // whyClass colours the reason line: red for a failure, muted for a skip or a

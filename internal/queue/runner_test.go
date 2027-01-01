@@ -5,8 +5,10 @@ package queue
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -289,6 +291,21 @@ func TestRunnerSkipsWhenNoPathMatches(t *testing.T) {
 	summary, _ := h.github.CompletedCheckRuns()[0].Body["output"].(map[string]any)
 	if s, _ := summary["summary"].(string); !strings.Contains(s, "Result: SKIP") {
 		t.Fatalf("check run summary should carry the diagnostic: %v", summary)
+	}
+}
+
+func TestRunnerIgnoresThePathFilterForAManualRun(t *testing.T) {
+	h := newHarness(t)
+	sha := testsupport.NewRepo(t, h.repos, "acme/api", map[string]string{".ci.yml": "test: echo testing\n"})
+	h.github.SetCommitFiles(sha, []map[string]any{{"filename": "backend/main.go"}}, false)
+	b := h.binding(t, store.BindingInput{Repo: "acme/api", Enabled: true, Paths: "frontend/**"})
+
+	job := h.runOne(t, store.JobInput{
+		BindingID: b.ID, GitHubAppID: h.app.ID, Repo: "acme/api", SHA: sha, InstallationID: 101,
+		Event: store.EventManualRun,
+	})
+	if job.Status != store.JobSuccess {
+		t.Fatalf("a manual run met the path filter: %q %q", job.Status, job.SkipReason)
 	}
 }
 
@@ -1083,4 +1100,107 @@ func TestRunnerGivesUpOnAJobThatKeepsBeingInterrupted(t *testing.T) {
 		t.Fatalf("the job ran a fourth time:\n%s", body)
 	}
 	h.wantCompleted(t, "failure")
+}
+
+func TestRunnerGivesSecretsToTheJobAndMasksThem(t *testing.T) {
+	h := newHarness(t)
+	sha := testsupport.NewRepo(t, h.repos, "acme/api", map[string]string{
+		".ci.yml": "test: test \"$API_TOKEN\" = s3cret-token && echo token=$API_TOKEN\n",
+	})
+	b := h.binding(t, store.BindingInput{Repo: "acme/api", Enabled: true})
+	if err := h.store.SetBindingSecret(b.ID, "API_TOKEN", "s3cret-token"); err != nil {
+		t.Fatal(err)
+	}
+	job := h.runOne(t, store.JobInput{
+		BindingID: b.ID, GitHubAppID: h.app.ID, Repo: "acme/api", SHA: sha, InstallationID: 101,
+	})
+	body, err := logs.Read(h.cfg.LogDir(), job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.Status != store.JobSuccess || !strings.Contains(body, "token=***") {
+		t.Fatalf("status %q\n%s", job.Status, body)
+	}
+	sent, _ := json.Marshal(h.github.CompletedCheckRuns())
+	if !strings.Contains(string(sent), "token=***") {
+		t.Fatalf("the Check Run should carry the masked log: %s", sent)
+	}
+	// The command in .ci.yml names the value itself; only output is the leak.
+	if strings.Contains(strings.ReplaceAll(string(sent)+body, "= s3cret-token", ""), "s3cret-token") {
+		t.Fatalf("the secret leaked:\n%s\n%s", sent, body)
+	}
+}
+
+func TestRunnerKeepsSecretsFromForks(t *testing.T) {
+	h := newHarness(t)
+	b := h.binding(t, store.BindingInput{Repo: "acme/api", Enabled: true})
+	if err := h.store.SetBindingSecret(b.ID, "API_TOKEN", "s3cret-token"); err != nil {
+		t.Fatal(err)
+	}
+	for _, fork := range []bool{false, true} {
+		w, err := logs.Create(t.TempDir(), "job", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := h.runner.jobSecrets(store.Job{IsFork: fork}, b, w)
+		w.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := !fork; (len(got) == 1) != want {
+			t.Errorf("fork %v: secrets %q", fork, got)
+		}
+	}
+}
+
+// With docker_only on, no command of a job may run on this host: that is the
+// whole setting. The fake docker records what it is asked to run and runs
+// nothing, so a file made by the step would mean it ran here.
+func TestRunnerDockerOnlyRunsNothingOnTheHost(t *testing.T) {
+	for _, tc := range []struct {
+		name, runtime, info string
+		conclusion, log     string
+		docker              bool
+	}{
+		{"default image", "node:24", "exit 0", "success", "runtime node:24 via docker", true},
+		{"engine down", "node:24", "exit 1", "failure", "the engine is not reachable", false},
+		{"no image", "", "exit 0", "failure", "default_runtime is empty", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			dir := t.TempDir()
+			ran, asked := filepath.Join(dir, "ran"), filepath.Join(dir, "asked")
+			fake := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = info ]; then %s; fi\necho \"$@\" >> %s\n", tc.info, asked)
+			if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(fake), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+			settings, err := h.store.Settings()
+			if err != nil {
+				t.Fatal(err)
+			}
+			settings.DockerOnly, settings.DefaultRuntime = true, tc.runtime
+			if err := h.store.SaveSettings(settings); err != nil {
+				t.Fatal(err)
+			}
+			sha := testsupport.NewRepo(t, h.repos, "acme/api", map[string]string{".ci.yml": "test: touch " + ran + "\n"})
+			b := h.binding(t, store.BindingInput{Repo: "acme/api", Enabled: true})
+			job := h.runOne(t, store.JobInput{
+				BindingID: b.ID, GitHubAppID: h.app.ID, Repo: "acme/api", SHA: sha, InstallationID: 101,
+			})
+			if _, err := os.Stat(ran); err == nil {
+				t.Fatal("the step ran on the host")
+			}
+			body, _ := logs.Read(h.cfg.LogDir(), job.ID)
+			if !strings.Contains(body, tc.log) {
+				t.Fatalf("log:\n%s", body)
+			}
+			h.wantCompleted(t, tc.conclusion)
+			args, _ := os.ReadFile(asked)
+			if got := strings.Contains(string(args), " node:24 /bin/sh -c touch "+ran); got != tc.docker {
+				t.Fatalf("docker was asked: %q", args)
+			}
+		})
+	}
 }

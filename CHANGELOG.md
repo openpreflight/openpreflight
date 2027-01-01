@@ -6,6 +6,81 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **A waiting job shows on GitHub as queued.** When every job slot is busy, the
+  commit now gets its Check Run right away, with the status `queued`. Before,
+  GitHub showed nothing until the job started. The job uses the same Check Run
+  when it starts, and a job cancelled while it waits completes it.
+- **Run every job in Docker.** A job with no `runtime:` runs as a process on the
+  server, where its code, or a package it installs, can read the server's
+  database and use its Docker engine. Settings → Runner → **Run every job in
+  Docker** (`docker_only`) gives such a job the image in `default_runtime`. If
+  Docker is not reachable, the job fails and does not run on the server. It is
+  off until you turn it on, and recommended for every server with Docker.
+- **Secrets for a repository's jobs.** Set them on the repository page or with
+  `PUT /api/v1/bindings/{id}/secrets`; each one is an environment variable in
+  every step. Values are encrypted in the database, cannot be read back, show
+  as `***` in the log and on GitHub, and are never given to a fork pull
+  request.
+- **Limits for a Docker job.** Settings → Runner sets how much memory, CPU and
+  how many processes one job may use, so a bad build cannot take the server
+  down. Memory and CPU are off until you set them.
+- **Run now.** Run the newest commit of a branch without a push, from the
+  repository page or with `POST /api/v1/bindings/{id}/run`. It ignores the
+  branch list and the path filter, and it takes a branch only, so a fork's
+  commit cannot run this way.
+- **A log of webhook deliveries.** GitHub Apps → Webhook deliveries, or
+  `GET /api/v1/deliveries`, shows what GitHub sent and why a push did not start
+  a run. It also says when an App's deliveries fail the signature check.
+- **A webhook for failed jobs.** Settings → Notifications posts to one Slack,
+  Discord or JSON webhook when a job fails or times out. The URL is encrypted
+  and is not shown again.
+- **API tokens.** Settings → API tokens makes a token for a script: read only
+  or full access, with an expiry date, shown once and revocable. A token cannot
+  make tokens or change the password. A password change revokes every token.
+- **A dependency cache, per repository and off by default.** npm, Yarn 1, pip
+  and Go keep their downloads between jobs, and `CI_CACHE_DIR` is there for the
+  rest. Fork pull requests neither read nor write it. Settings → Runner limits
+  its size, 2 GiB unless you change it.
+- **A log viewer on the run page.** The log is split into its steps, and a
+  failed run opens at the step that failed, with the error lines marked. Each
+  line has a link, and the whole log can be copied or downloaded.
+- **Quick search.** ⌘K, or Ctrl K, finds a page, a repository or a recent run.
+- **Run times on the repository page.** A bar for each recent run shows its
+  time and its result.
+
+### Changed
+
+- **A new look for the admin UI.** Flat cards, one icon for each state, and
+  less repetition on the Overview, Jobs, Repos and repository pages. The state
+  filter on Jobs is now a row of tabs, and a switch turns a repository on or
+  off. The fonts (Inter and JetBrains Mono, 91 KB) come from the server itself.
+- **Pages update in place while a job runs.** Overview, Jobs, Repos and the
+  repository page did not update; the run page reloaded whole.
+- **A Docker job can have at most 4096 processes.** There was no limit before,
+  so a fork bomb in one job could take the server down. This applies to
+  existing servers from the first start. Normal builds stay far below it; a job
+  that reaches it fails with errors such as `Resource temporarily unavailable`.
+  Change it in Settings → Runner (`job_pids_limit`), where 0 turns it off. Jobs
+  that run as a process on the server are not affected.
+
+### Fixed
+
+- **The Repos count on Overview does not call a repository passing** because a
+  new run has started after the failed one.
+
+### Upgrade
+
+No configuration change is needed, unless a Docker job needs more than 4096
+processes at once: then raise `job_pids_limit`, or set it to 0.
+
+Migrations run on first boot:
+
+- `0012_binding_secrets` and `0016_api_tokens` each add a table.
+- `0013_job_limits`, `0014_webhook_log`, `0015_failure_webhook`,
+  `0017_dependency_cache` and `0018_docker_only` add columns.
+
 ## [2.5.1] - 2027-01-01
 
 ### Security

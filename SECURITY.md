@@ -39,6 +39,9 @@ secret columns. A stolen key plus the database is.
   Docker engine and `default_runtime`; those jobs always run in Docker
   (`no-new-privileges`, `cap-drop ALL`, no docker.sock in the job container).
   That is isolation, not a sandbox VM.
+- A job with no `runtime:` runs as a process on the server, as the server's user.
+  Its code can read the database and use the mounted Docker engine. Turn on
+  `docker_only` to run every job in Docker instead.
 - `/webhook/{slug}` is public and HMAC-verified. `/health` is public. A
   shareable `/runs/{id}` is public only when that job's binding opted in.
 - Job environments are built from scratch: no `CI_SECRET_KEY`, no PEMs, no

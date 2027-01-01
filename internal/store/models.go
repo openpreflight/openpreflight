@@ -17,6 +17,16 @@ type Settings struct {
 	LogRetentionDays      int    `json:"log_retention_days"`
 	SkipForkPRs           bool   `json:"skip_fork_prs"`
 	DefaultRuntime        string `json:"default_runtime"`
+	// DockerOnly keeps every job off this host: one with no runtime: gets
+	// DefaultRuntime, and fails if that is empty or Docker is not reachable.
+	DockerOnly bool `json:"docker_only"`
+	// What one Docker job may use; 0 is no limit. A job that runs as a process
+	// on the host has no limits.
+	JobMemoryMB  int     `json:"job_memory_mb"`
+	JobCPUs      float64 `json:"job_cpus"`
+	JobPidsLimit int     `json:"job_pids_limit"`
+	// RepoCacheMB is how large one repository's cache may grow. 0 is no limit.
+	RepoCacheMB int `json:"repo_cache_mb"`
 }
 
 // User is a configurator admin. v1 has exactly one.
@@ -75,23 +85,25 @@ type GitHubApp struct {
 // RepoBinding is the allow-list entry for one repo. The worker runs nothing
 // that does not have an enabled binding.
 type RepoBinding struct {
-	ID                int64     `json:"id"`
-	GitHubAppID       int64     `json:"github_app_id"`
-	CoolifyInstanceID int64     `json:"coolify_instance_id"`
-	Repo              string    `json:"repo"`
-	Enabled           bool      `json:"enabled"`
-	Branches          string    `json:"branches"`
-	Paths             string    `json:"paths"`
-	CheckName         string    `json:"check_name"`
-	PipelineFile      string    `json:"pipeline_file"`
-	TimeoutSeconds    int       `json:"timeout_seconds"`
-	InstallCmd        string    `json:"install_cmd"`
-	TestCmd           string    `json:"test_cmd"`
-	BuildCmd          string    `json:"build_cmd"`
-	ShareableLogs     bool      `json:"shareable_logs"`
-	OnEmptyPipeline   string    `json:"on_empty_pipeline"`
-	CreatedAt         time.Time `json:"created_at"`
-	UpdatedAt         time.Time `json:"updated_at"`
+	ID                int64  `json:"id"`
+	GitHubAppID       int64  `json:"github_app_id"`
+	CoolifyInstanceID int64  `json:"coolify_instance_id"`
+	Repo              string `json:"repo"`
+	Enabled           bool   `json:"enabled"`
+	Branches          string `json:"branches"`
+	Paths             string `json:"paths"`
+	CheckName         string `json:"check_name"`
+	PipelineFile      string `json:"pipeline_file"`
+	TimeoutSeconds    int    `json:"timeout_seconds"`
+	InstallCmd        string `json:"install_cmd"`
+	TestCmd           string `json:"test_cmd"`
+	BuildCmd          string `json:"build_cmd"`
+	ShareableLogs     bool   `json:"shareable_logs"`
+	OnEmptyPipeline   string `json:"on_empty_pipeline"`
+	// Cache keeps what package managers download between this repo's jobs.
+	Cache     bool      `json:"cache"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // on_empty_pipeline values. A pipeline that resolves to no steps is usually a
@@ -111,6 +123,13 @@ const (
 	SkipReasonForkDisabled  = "fork_disabled"
 	SkipReasonForkNoDocker  = "fork_no_docker"
 	SkipReasonForkNoRuntime = "fork_no_runtime"
+)
+
+// Events of a job that a person started here. Every other event is GitHub's own
+// name and action, such as check_suite.requested.
+const (
+	EventManualRerun = "manual.rerun"
+	EventManualRun   = "manual.run"
 )
 
 // Job statuses. queued/in_progress are the in-flight set used for delivery

@@ -31,6 +31,7 @@ type GitHub struct {
 	// for "main" and get an immutable commit back the way real GitHub does.
 	refs          map[string]string
 	defaultBranch string
+	holdCreate    map[string]chan struct{}
 }
 
 type commitFilesStub struct {
@@ -46,6 +47,10 @@ type CheckRunCall struct {
 	Body map[string]any
 }
 
+// firstCheckRunID is the id of the first Check Run created. Later ones count up,
+// failed creates included.
+const firstCheckRunID = 555
+
 // NewGitHub starts the fake. Bare repos live at <root>/<owner>/<name>.git.
 func NewGitHub(t *testing.T, root string) *GitHub {
 	t.Helper()
@@ -54,6 +59,7 @@ func NewGitHub(t *testing.T, root string) *GitHub {
 		commitFiles:   map[string]commitFilesStub{},
 		compareFiles:  map[string][]map[string]any{},
 		refs:          map[string]string{},
+		holdCreate:    map[string]chan struct{}{},
 		defaultBranch: "main",
 	}
 	git := &GitServer{root: root}
@@ -94,14 +100,20 @@ func NewGitHub(t *testing.T, root string) *GitHub {
 		repo := r.PathValue("owner") + "/" + r.PathValue("repo")
 		f.mu.Lock()
 		f.created = append(f.created, CheckRunCall{Repo: repo, Body: body})
+		id := firstCheckRunID + len(f.created) - 1
+		hold := f.holdCreate[repo]
+		delete(f.holdCreate, repo)
 		f.mu.Unlock()
+		if hold != nil {
+			<-hold
+		}
 		if f.shouldFail("create-check") {
 			w.WriteHeader(http.StatusForbidden)
 			w.Write([]byte(`{"message":"Resource not accessible by integration"}`))
 			return
 		}
 		w.WriteHeader(http.StatusCreated)
-		json.NewEncoder(w).Encode(map[string]any{"id": 555, "name": body["name"]})
+		json.NewEncoder(w).Encode(map[string]any{"id": id, "name": body["name"]})
 	})
 	mux.HandleFunc("PATCH /repos/{owner}/{repo}/check-runs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
@@ -118,7 +130,7 @@ func NewGitHub(t *testing.T, root string) *GitHub {
 			w.Write([]byte(`{"message":"Not Found"}`))
 			return
 		}
-		json.NewEncoder(w).Encode(map[string]any{"id": 555})
+		json.NewEncoder(w).Encode(map[string]any{"id": id})
 	})
 	mux.HandleFunc("GET /repos/{owner}/{repo}", func(w http.ResponseWriter, r *http.Request) {
 		if f.shouldFail("repo") {
@@ -175,6 +187,18 @@ func NewGitHub(t *testing.T, root string) *GitHub {
 			"truncated": ok && stub.truncated,
 		})
 	})
+	mux.HandleFunc("GET /repos/{owner}/{repo}/branches/{branch}", func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("branch")
+		f.mu.Lock()
+		sha, ok := f.refs[name]
+		f.mu.Unlock()
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"message":"Branch not found"}`))
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"name": name, "commit": map[string]any{"sha": sha}})
+	})
 	// Anything else is a git request.
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, ".git/") {
@@ -216,6 +240,16 @@ func (f *GitHub) FailNext(op string) {
 	f.mu.Lock()
 	f.failNext[op]++
 	f.mu.Unlock()
+}
+
+// HoldNextCreate makes the next Check Run create for repo wait, after it is
+// recorded, until the returned function is called.
+func (f *GitHub) HoldNextCreate(repo string) (release func()) {
+	hold := make(chan struct{})
+	f.mu.Lock()
+	f.holdCreate[repo] = hold
+	f.mu.Unlock()
+	return func() { close(hold) }
 }
 
 func (f *GitHub) shouldFail(op string) bool {

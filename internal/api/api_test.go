@@ -22,6 +22,7 @@ import (
 	"github.com/openpreflight/openpreflight/internal/executor"
 	"github.com/openpreflight/openpreflight/internal/logs"
 	"github.com/openpreflight/openpreflight/internal/store"
+	"github.com/openpreflight/openpreflight/internal/web"
 )
 
 // jsonReq builds an API-surface request.
@@ -817,13 +818,13 @@ func TestAuthenticatedPagesRender(t *testing.T) {
 	}
 
 	paths := []string{
-		"/", "/settings", "/settings/runner", "/settings/logs", "/settings/admin",
+		"/", "/settings", "/settings/runner", "/settings/logs", "/settings/notifications", "/settings/tokens", "/settings/admin",
 		"/coolify", "/github-apps", "/github-apps/new",
 		"/github-apps/" + itoa(ts.app.ID) + "/edit",
 		"/repos", "/repos/pick", "/repos/new",
 		"/repos/" + itoa(binding.ID),
 		"/repos/" + itoa(binding.ID) + "/edit",
-		"/jobs",
+		"/jobs", "/deliveries",
 		"/coolify?edit=" + itoa(inst.ID),
 	}
 	for _, path := range paths {
@@ -881,7 +882,7 @@ func TestAuthenticatedPagesRender(t *testing.T) {
 	if !strings.Contains(editPage, "Save binding") || !strings.Contains(editPage, "Edit binding") {
 		t.Error("/repos/{id}/edit missing the editor page")
 	}
-	if strings.Contains(editPage, "Pick repositories") {
+	if strings.Contains(editPage, "Last ten runs") {
 		t.Error("edit page should not render the repos list")
 	}
 	settings := authedHTML(t, ts, token, "/settings")
@@ -903,7 +904,7 @@ func TestAuthenticatedPagesRender(t *testing.T) {
 	req := htmlReq(http.MethodGet, "/")
 	req.Header.Set("Authorization", "Bearer "+token)
 	home := ts.do(req).Body.String()
-	for _, want := range []string{"Setup", "Public base URL", "CI GitHub App", "Enabled repo", "Coolify", "Workspace"} {
+	for _, want := range []string{"Setup", "Public base URL", "CI GitHub App", "Enabled repo", "Coolify", "Latest jobs"} {
 		if !strings.Contains(home, want) {
 			t.Errorf("overview missing %q", want)
 		}
@@ -1004,8 +1005,12 @@ func TestJobsIndexFilterForm(t *testing.T) {
 		t.Fatalf("status %d", rec.Code)
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, `name="status"`) || !strings.Contains(body, `name="repo"`) {
-		t.Fatal("jobs page is missing the filter form")
+	if !strings.Contains(body, `href="/jobs?status=failure"`) || !strings.Contains(body, `name="repo"`) {
+		t.Fatal("jobs page is missing the filters")
+	}
+	// A search in a tab stays in that tab.
+	if tab := authedHTML(t, ts, token, "/jobs?status=failure"); !strings.Contains(tab, `name="status" value="failure"`) {
+		t.Fatal("the repo filter drops the chosen status")
 	}
 	if !strings.Contains(body, "No jobs yet") {
 		t.Fatal("unfiltered empty should still say no jobs yet")
@@ -1434,7 +1439,7 @@ func TestRunPageOperatorSurface(t *testing.T) {
 	if !strings.Contains(body, `http-equiv="refresh"`) {
 		t.Fatal("in-flight run page is missing meta refresh")
 	}
-	if !strings.Contains(body, `id="job-log"`) || !strings.Contains(body, "EventSource") {
+	if !strings.Contains(body, `id="job-log"`) || !strings.Contains(body, "data-live ") {
 		t.Fatal("in-flight run page is missing the live log stream")
 	}
 	if !strings.Contains(body, "/api/v1/jobs/"+running.ID+"/rerun") ||
@@ -1465,11 +1470,11 @@ func TestRunPageOperatorSurface(t *testing.T) {
 	if strings.Contains(doneBody, `http-equiv="refresh"`) {
 		t.Fatal("finished job should not refresh")
 	}
-	if strings.Contains(doneBody, "EventSource") {
-		t.Fatal("finished job should not open EventSource")
+	if strings.Contains(doneBody, "data-live ") {
+		t.Fatal("finished job should not open a stream")
 	}
-	if !strings.Contains(doneBody, "✓") || !strings.Contains(doneBody, "✗") || !strings.Contains(doneBody, "–") {
-		t.Fatalf("step marks missing from %s", doneBody)
+	if !strings.Contains(doneBody, "test failed with exit code 1") || !strings.Contains(doneBody, "skipped") {
+		t.Fatalf("step results missing from %s", doneBody)
 	}
 }
 
@@ -1580,5 +1585,185 @@ func TestNewAppURL(t *testing.T) {
 	}
 	if _, err := newAppURL("../evil"); err == nil {
 		t.Fatal("bad org name accepted")
+	}
+}
+
+func TestSecretsAPINeverReturnsAValue(t *testing.T) {
+	ts := newTestServer(t)
+	token := ts.login(t)
+	b, err := ts.store.UpsertBinding(store.BindingInput{GitHubAppID: ts.app.ID, Repo: "acme/api", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v1/bindings/" + itoa(b.ID) + "/secrets"
+	var seen strings.Builder
+	call := func(method, path, body string, want int) {
+		t.Helper()
+		rec := ts.authed(t, token, method, path, body)
+		if rec.Code != want {
+			t.Fatalf("%s %s: %d %s", method, path, rec.Code, rec.Body.String())
+		}
+		seen.WriteString(rec.Body.String())
+	}
+	call(http.MethodPut, path, `{"name":"NPM_TOKEN","value":"s3cret-token"}`, http.StatusOK)
+	call(http.MethodGet, path, "", http.StatusOK)
+	call(http.MethodGet, "/api/v1/bindings", "", http.StatusOK)
+	if !strings.Contains(seen.String(), "NPM_TOKEN") {
+		t.Fatalf("the name should be listed: %s", seen.String())
+	}
+	seen.WriteString(authedHTML(t, ts, token, "/repos/"+itoa(b.ID)))
+	if strings.Contains(seen.String(), "s3cret") {
+		t.Fatal("a response carries the value")
+	}
+	call(http.MethodPut, path, `{"name":"PATH","value":"/tmp"}`, http.StatusBadRequest)
+	call(http.MethodPut, "/api/v1/bindings/999/secrets", `{"name":"A","value":"b"}`, http.StatusNotFound)
+	call(http.MethodDelete, path+"/NPM_TOKEN", "", http.StatusOK)
+	call(http.MethodDelete, path+"/NPM_TOKEN", "", http.StatusNotFound)
+}
+
+// A browser sends a textarea's line ends as CRLF, which breaks a pasted key.
+func TestSecretFormKeepsUnixLineEnds(t *testing.T) {
+	ts := newTestServer(t)
+	session, csrf := ts.cookieAuth(t)
+	b, err := ts.store.UpsertBinding(store.BindingInput{GitHubAppID: ts.app.ID, Repo: "acme/api", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := ts.do(htmlForm(http.MethodPost, "/api/v1/bindings/"+itoa(b.ID)+"/secrets",
+		"csrf="+csrf+"&name=KEY&value=line1%0D%0Aline2%0D%0A", session, csrf))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/repos/"+itoa(b.ID) {
+		t.Fatalf("%d to %q", rec.Code, rec.Header().Get("Location"))
+	}
+	got, err := ts.store.DecryptBindingSecrets(b.ID)
+	if err != nil || len(got) != 1 || got[0].Value != "line1\nline2\n" {
+		t.Fatalf("stored %+v, err %v", got, err)
+	}
+}
+
+func TestSettingsJobLimits(t *testing.T) {
+	ts := newTestServer(t)
+	token := ts.login(t)
+	patch := func(body string, want int) {
+		t.Helper()
+		if rec := ts.authed(t, token, http.MethodPatch, "/api/v1/settings", body); rec.Code != want {
+			t.Fatalf("%s: %d %s", body, rec.Code, rec.Body.String())
+		}
+	}
+	limits := func() (int, float64, int) {
+		t.Helper()
+		s, err := ts.store.Settings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.JobMemoryMB, s.JobCPUs, s.JobPidsLimit
+	}
+	if m, c, p := limits(); m != 0 || c != 0 || p != 4096 {
+		t.Fatalf("defaults: %d %v %d", m, c, p)
+	}
+	patch(`{"job_memory_mb":2048,"job_cpus":1.5,"job_pids_limit":512}`, http.StatusOK)
+	// Another section's save, and every refused value, must leave them alone.
+	patch(`{"log_retention_days":30}`, http.StatusOK)
+	for _, bad := range []string{
+		`{"job_memory_mb":8}`, `{"job_memory_mb":-1}`, `{"job_cpus":-1}`, `{"job_cpus":"NaN"}`,
+		`{"job_cpus":"two"}`, `{"job_pids_limit":1}`, `{"repo_cache_mb":1}`,
+	} {
+		patch(bad, http.StatusBadRequest)
+	}
+	if m, c, p := limits(); m != 2048 || c != 1.5 || p != 512 {
+		t.Fatalf("limits: %d %v %d", m, c, p)
+	}
+	patch(`{"job_memory_mb":0,"job_cpus":0,"job_pids_limit":0}`, http.StatusOK)
+	if m, c, p := limits(); m != 0 || c != 0 || p != 0 {
+		t.Fatalf("0 should turn a limit off: %d %v %d", m, c, p)
+	}
+}
+
+func TestDockerOnlySetting(t *testing.T) {
+	ts := newTestServer(t)
+	docker := false
+	ts.dockerOK = func() bool { return docker }
+	token := ts.login(t)
+	patch := func(body string, want int, on bool) {
+		t.Helper()
+		rec := ts.authed(t, token, http.MethodPatch, "/api/v1/settings", body)
+		settings, err := ts.store.Settings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != want || settings.DockerOnly != on {
+			t.Fatalf("%s: status %d, docker_only %v: %s", body, rec.Code, settings.DockerOnly, rec.Body.String())
+		}
+	}
+	patch(`{"docker_only":true,"default_runtime":"node:24"}`, http.StatusBadRequest, false)
+	docker = true
+	patch(`{"docker_only":true}`, http.StatusBadRequest, false)
+	patch(`{"docker_only":true,"default_runtime":"node:24"}`, http.StatusOK, true)
+	// Every job would fail without the image.
+	patch(`{"default_runtime":""}`, http.StatusBadRequest, true)
+	// An engine that is down now must not block another setting.
+	docker = false
+	patch(`{"log_retention_days":7}`, http.StatusOK, true)
+
+	// The form of another settings page leaves it alone; on the runner page a
+	// box that is not ticked turns it off.
+	session, csrf := ts.cookieAuth(t)
+	post := func(form string, on bool) {
+		t.Helper()
+		rec := ts.do(htmlForm(http.MethodPost, "/api/v1/settings", form+"&csrf="+csrf, session, csrf))
+		settings, err := ts.store.Settings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != http.StatusSeeOther || settings.DockerOnly != on {
+			t.Fatalf("%s: status %d, docker_only %v", form, rec.Code, settings.DockerOnly)
+		}
+	}
+	post("default_check_name=openpreflight&next=/settings", true)
+	post("max_concurrent_jobs=1&skip_fork_prs=1&docker_only=1&default_runtime=node:24&next=/settings/runner", true)
+	post("max_concurrent_jobs=1&skip_fork_prs=1&default_runtime=node:24&next=/settings/runner", false)
+}
+
+// Everything a page loads comes from this server: an operator's network may
+// not reach anything else.
+func TestScriptAndFontsAreServed(t *testing.T) {
+	ts := newTestServer(t)
+	ts.login(t)
+	page := ts.do(htmlReq(http.MethodGet, "/login")).Body.String()
+	for path, kind := range map[string]string{
+		web.AppJSURL: "javascript",
+		"/assets/fonts/inter-latin-wght-normal.woff2": "font/woff2",
+	} {
+		if !strings.Contains(page, path) {
+			t.Errorf("the page does not load %s", path)
+		}
+		rec := ts.do(htmlReq(http.MethodGet, path))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Type"), kind) || rec.Body.Len() == 0 {
+			t.Errorf("%s: %d %q", path, rec.Code, rec.Header().Get("Content-Type"))
+		}
+	}
+	if rec := ts.do(htmlReq(http.MethodGet, "/assets/fonts/nope.woff2")); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown font: %d", rec.Code)
+	}
+}
+
+// Only a page with work in flight asks again, and a page with a form on it
+// never reloads whole.
+func TestPagesUpdateOnlyWhileAJobRuns(t *testing.T) {
+	ts := newTestServer(t)
+	token := ts.login(t)
+	if body := authedHTML(t, ts, token, "/jobs"); !strings.Contains(body, `data-refresh="0"`) {
+		t.Error("an idle jobs page polls")
+	}
+	if _, err := ts.store.EnqueueJob(store.JobInput{GitHubAppID: ts.app.ID, Repo: "acme/api", SHA: "abc1234"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/", "/jobs", "/repos"} {
+		body := authedHTML(t, ts, token, path)
+		if !strings.Contains(body, `data-refresh="5"`) || strings.Contains(body, `http-equiv="refresh"`) {
+			t.Errorf("%s should update in place, and only in place", path)
+		}
+	}
+	if body := authedHTML(t, ts, token, "/settings"); !strings.Contains(body, `data-refresh="0"`) {
+		t.Error("the settings form polls")
 	}
 }
