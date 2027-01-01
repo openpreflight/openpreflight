@@ -82,6 +82,9 @@ func TestRotateReseals(t *testing.T) {
 	if err := st.SetBindingSecret(b.ID, "NPM_TOKEN", "value"); err != nil {
 		t.Fatal(err)
 	}
+	if err := st.SetFailureWebhook("https://hooks.example.com/token"); err != nil {
+		t.Fatal(err)
+	}
 	old := st.box
 	next, err := secret.New(strings.Repeat("n", 40))
 	if err != nil {
@@ -91,12 +94,15 @@ func TestRotateReseals(t *testing.T) {
 	if _, err := st.DecryptBindingSecrets(b.ID); err == nil {
 		t.Fatal("the new key should not open the value yet")
 	}
-	if n, err := st.RotateSecrets(old); err != nil || n != 2 { // the App and the secret
+	if n, err := st.RotateSecrets(old); err != nil || n != 3 { // the App, the secret and the webhook
 		t.Fatalf("rotated %d, err %v", n, err)
 	}
 	got, err := st.DecryptBindingSecrets(b.ID)
 	if err != nil || len(got) != 1 || got[0].Value != "value" {
 		t.Fatalf("after rotation: %+v, err %v", got, err)
+	}
+	if u, err := st.FailureWebhook(); err != nil || u != "https://hooks.example.com/token" {
+		t.Fatalf("webhook after rotation: %q, err %v", u, err)
 	}
 	if n, err := st.RotateSecrets(old); err != nil || n != 0 {
 		t.Fatalf("a second rotation rewrote %d, err %v", n, err)

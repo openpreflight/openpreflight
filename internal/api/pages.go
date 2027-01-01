@@ -117,6 +117,13 @@ func (s *Server) pageSettingsLogs(w http.ResponseWriter, r *http.Request, user s
 	})
 }
 
+func (s *Server) pageSettingsNotifications(w http.ResponseWriter, r *http.Request, user store.User) {
+	s.renderSettings(w, r, user, "notifications", "Notifications", []web.Crumb{
+		{Label: "Settings", Href: "/settings"},
+		{Label: "Notifications"},
+	})
+}
+
 func (s *Server) pageSettingsAdmin(w http.ResponseWriter, r *http.Request, user store.User) {
 	s.renderSettings(w, r, user, "admin", "Admin", []web.Crumb{
 		{Label: "Settings", Href: "/settings"},
@@ -130,7 +137,13 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, user sto
 		s.fail(w, r, err)
 		return
 	}
+	hookHost, err := s.webhookHost()
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	p := s.page(w, r, &user, title, "settings", map[string]any{
+		"WebhookHost":     hookHost,
 		"Settings":        settings,
 		"DockerAvailable": s.dockerAvailable(),
 		"DockerHost":      s.cfg.DockerHost,

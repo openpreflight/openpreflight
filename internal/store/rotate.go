@@ -121,8 +121,17 @@ func (s *Store) RotateSecrets(old *secret.Box) (int, error) {
 		n++
 	}
 
-	m, err := s.rotateColumn(old, "binding_secrets", "value_enc")
-	return n + m, err
+	for _, c := range []struct{ table, column string }{
+		{"binding_secrets", "value_enc"},
+		{"settings", "failure_webhook_enc"},
+	} {
+		m, err := s.rotateColumn(old, c.table, c.column)
+		n += m
+		if err != nil {
+			return n, err
+		}
+	}
+	return n, nil
 }
 
 // rotateColumn re-seals one secret column of a table with an id. table and

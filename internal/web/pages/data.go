@@ -515,6 +515,13 @@ func deliveryTone(outcome string) layouts.Tone {
 	return layouts.ToneNeutral
 }
 
+func webhookFieldLabel(host string) string {
+	if host == "" {
+		return "Failure webhook"
+	}
+	return "Replace the webhook"
+}
+
 func rejectionTitle(r web.Rejection) string {
 	if r.Count == 1 {
 		return "1 delivery to " + r.App + " was refused"

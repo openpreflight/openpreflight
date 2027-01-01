@@ -27,12 +27,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **A log of webhook deliveries.** GitHub Apps → Webhook deliveries, or
   `GET /api/v1/deliveries`, shows what GitHub sent and why a push did not start
   a run. It also says when an App's deliveries fail the signature check.
+- **A webhook for failed jobs.** Settings → Notifications posts to one Slack,
+  Discord or JSON webhook when a job fails or times out. The URL is encrypted
+  and is not shown again.
 
 ### Upgrade
 
 Migrations run on first boot. `0012_binding_secrets` adds a table,
-`0013_job_limits` adds three settings, and `0014_webhook_log` adds columns to
-the deliveries table. No configuration change is needed. A
+`0013_job_limits` adds three settings, `0014_webhook_log` adds columns to the
+deliveries table, and `0015_failure_webhook` adds a setting. No configuration change is needed. A
 Docker job may now have at most 4096 processes; set `job_pids_limit` to 0 to
 turn that off.
 

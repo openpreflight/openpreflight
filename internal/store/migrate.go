@@ -249,6 +249,11 @@ ALTER TABLE deliveries ADD COLUMN outcome TEXT NOT NULL DEFAULT 'queued';
 ALTER TABLE deliveries ADD COLUMN reason  TEXT NOT NULL DEFAULT '';
 UPDATE deliveries SET repo = COALESCE((SELECT repo FROM jobs WHERE jobs.id = deliveries.job_id), '');
 `},
+
+	// 0015: the webhook that hears about failed jobs, sealed like every secret.
+	{"0015_failure_webhook", `
+ALTER TABLE settings ADD COLUMN failure_webhook_enc TEXT NOT NULL DEFAULT '';
+`},
 }
 
 func (s *Store) migrate() error {

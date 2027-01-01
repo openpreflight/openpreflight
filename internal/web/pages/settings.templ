@@ -22,6 +22,10 @@ templ Settings(p web.Page) {
 				@settingsShell("logs", "Logs", "How large a job log may grow, and how long rows are kept.") {
 					@settingsLogs(p)
 				}
+			case "notifications":
+				@settingsShell("notifications", "Notifications", "One webhook that hears about every job that fails or times out.") {
+					@settingsNotifications(p)
+				}
 			case "admin":
 				@settingsShell("admin", "Admin", "Change the operator password.") {
 					@settingsAdmin(p)
@@ -50,6 +54,7 @@ templ settingsNav(current string) {
 			@settingsNavItem("/settings", "Configuration", current == "configuration")
 			@settingsNavItem("/settings/runner", "Runner", current == "runner")
 			@settingsNavItem("/settings/logs", "Logs", current == "logs")
+			@settingsNavItem("/settings/notifications", "Notifications", current == "notifications")
 			@settingsNavItem("/settings/admin", "Admin", current == "admin")
 		</ul>
 	</nav>
@@ -136,6 +141,43 @@ templ settingsLogs(p web.Page) {
 			}
 		}
 	}
+}
+
+// settingsNotifications never shows the saved URL, only its host: for a chat
+// webhook the URL is the credential.
+templ settingsNotifications(p web.Page) {
+	{{ host := str(asMap(p.Data), "WebhookHost") }}
+	if host != "" {
+		@layouts.ListCard() {
+			@layouts.ListHead("Sends to "+host, -1, "A cancelled or skipped job does not send anything.") {
+				<form method="post" action="/api/v1/failure-webhook/test" class="m-0">
+					@layouts.CSRF(p.CSRFToken)
+					@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
+						Send a test
+					}
+				</form>
+				@layouts.Confirm(layouts.ConfirmProps{
+					ID:          "del-failure-webhook",
+					Token:       p.CSRFToken,
+					Action:      "/api/v1/failure-webhook/delete",
+					Trigger:     "Remove",
+					Title:       "Remove this webhook?",
+					Description: "Failed jobs no longer post to " + host + ". The URL cannot be recovered from here.",
+				})
+			}
+		}
+	}
+	<form method="post" action="/api/v1/failure-webhook" autocomplete="off">
+		@layouts.CSRF(p.CSRFToken)
+		@layouts.ListCard() {
+			<div>
+				@fieldRow("failure_webhook", webhookFieldLabel(host), "A Slack or Discord incoming webhook, or any URL that takes a JSON POST. It is encrypted and not shown again.") {
+					@input.Input(input.Props{ID: "failure_webhook", Name: "url", Type: "url", Class: "font-mono", Required: true, Placeholder: "https://hooks.slack.com/services/…", Attributes: noAutofill})
+				}
+				@settingsSave("Save webhook")
+			</div>
+		}
+	</form>
 }
 
 templ settingsAdmin(p web.Page) {

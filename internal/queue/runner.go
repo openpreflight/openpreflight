@@ -184,6 +184,9 @@ func (r *Runner) startJob(parent context.Context, cancelJob context.CancelFunc, 
 			r.mu.Unlock()
 			// A finished job frees a slot; look for the next one.
 			r.Notify()
+			// After the slot is free, so a slow receiver holds up no build, and
+			// before Done, so a shutdown waits for it.
+			r.notifyFailure(job.ID)
 			r.wg.Done()
 		}()
 		if err := r.runJob(parent, job, settings, timeout); err != nil {
