@@ -189,8 +189,13 @@ func Resolve(repoDir string, in Inputs) (Plan, error) {
 			if err != nil {
 				return Plan{}, fmt.Errorf("pipeline: %s: %w", file, err)
 			}
-			plan.Timeout = d
-			timeoutSource = file
+			if in.IsFork && in.DefaultTimeout > 0 && d > in.DefaultTimeout {
+				// Otherwise a stranger could hold a job slot for as long as they like.
+				plan.warn("%s sets timeout %s, but a fork pull request cannot raise the limit of %s.", file, d, in.DefaultTimeout)
+			} else {
+				plan.Timeout = d
+				timeoutSource = file
+			}
 		}
 	}
 	plan.record("timeout", plan.Timeout.String(), timeoutSource)

@@ -390,3 +390,27 @@ func TestAmbiguousProjectWarnsAndKeepsNode(t *testing.T) {
 		t.Fatalf("warnings: %+v", plan.Warnings)
 	}
 }
+
+// A file may raise the timeout, but not a file from a fork: that would let a
+// stranger hold a job slot for as long as they like.
+func TestForkCannotRaiseTheTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		file string
+		fork bool
+		want time.Duration
+	}{
+		{"1h", false, time.Hour},
+		{"1h", true, 15 * time.Minute},
+		{"5m", true, 5 * time.Minute},
+	} {
+		dir := t.TempDir()
+		writeFile(t, dir, ".ci.yml", "test: make\ntimeout: "+tc.file+"\n")
+		plan, err := Resolve(dir, Inputs{DefaultTimeout: 15 * time.Minute, IsFork: tc.fork})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan.Timeout != tc.want {
+			t.Errorf("file %s, fork %v: timeout %s, want %s", tc.file, tc.fork, plan.Timeout, tc.want)
+		}
+	}
+}

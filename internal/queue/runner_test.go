@@ -971,3 +971,44 @@ func TestGitBaseURLDerivation(t *testing.T) {
 		}
 	}
 }
+
+// The pipeline file can raise the timeout above the default, and a cancel must
+// still stop the job after the default has passed.
+func TestRunnerPipelineFileRaisesTheTimeout(t *testing.T) {
+	setup := func(t *testing.T, steps string) (*harness, store.JobInput) {
+		h := newHarness(t)
+		settings, err := h.store.Settings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings.DefaultTimeoutSeconds = 2
+		if err := h.store.SaveSettings(settings); err != nil {
+			t.Fatal(err)
+		}
+		sha := testsupport.NewRepo(t, h.repos, "acme/api", map[string]string{".ci.yml": "timeout: 60s\n" + steps})
+		b := h.binding(t, store.BindingInput{Repo: "acme/api", Enabled: true})
+		return h, store.JobInput{BindingID: b.ID, GitHubAppID: h.app.ID, Repo: "acme/api", SHA: sha, InstallationID: 101}
+	}
+	t.Run("passes", func(t *testing.T) {
+		h, in := setup(t, "test: sleep 4\n")
+		if job := h.runOne(t, in); job.Conclusion != "success" {
+			t.Fatalf("status %q conclusion %q", job.Status, job.Conclusion)
+		}
+	})
+	t.Run("cancel", func(t *testing.T) {
+		h, in := setup(t, "test: sleep 50\n")
+		job, err := h.store.EnqueueJob(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, stop := context.WithCancel(context.Background())
+		defer stop()
+		go h.runner.Start(ctx)
+		time.Sleep(4 * time.Second)
+		if !h.runner.CancelJob(job.ID) {
+			t.Fatal("the job was over before the file's timeout")
+		}
+		waitFor(t, "the job to unwind", func() bool { return h.runner.Active() == 0 })
+		h.wantCompleted(t, "cancelled")
+	})
+}

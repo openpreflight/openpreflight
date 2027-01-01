@@ -145,7 +145,7 @@ func (r *Runner) startJob(parent context.Context, job store.Job, settings store.
 	// The job outlives a cancelled parent only long enough to be marked
 	// cancelled; context.WithoutCancel would let a shutdown leave a running
 	// build orphaned, so the parent is respected.
-	ctx, cancel := context.WithTimeout(parent, timeout)
+	ctx, cancel := context.WithCancel(parent)
 	r.mu.Lock()
 	r.running[job.ID] = cancel
 	r.mu.Unlock()
@@ -201,8 +201,13 @@ func (r *Runner) CancelJob(id string) bool {
 	return true
 }
 
-// runJob is the whole data plane for one job.
-func (r *Runner) runJob(ctx context.Context, job store.Job, settings store.Settings, timeout time.Duration) error {
+// runJob is the whole data plane for one job. parent ends when the job is
+// cancelled or the server stops; the timeout is added here, because the pipeline
+// file can change it.
+func (r *Runner) runJob(parent context.Context, job store.Job, settings store.Settings, timeout time.Duration) error {
+	ctx, cancelTimeout := context.WithTimeout(parent, timeout)
+	defer cancelTimeout()
+
 	w, err := logs.Create(r.cfg.LogDir(), job.ID, settings.MaxLogBytes)
 	if err != nil {
 		r.fail(job, nil, "", fmt.Sprintf("could not open log file: %v", err))
@@ -553,18 +558,13 @@ func (r *Runner) runJob(ctx context.Context, job store.Job, settings store.Setti
 	if err := r.store.SetJobPlan(job.ID, image, plan.Source, string(origins)); err != nil {
 		r.log.Error("record job plan", "job", job.ID, "error", err)
 	}
-	// A pipeline file may set its own timeout, which the outer context does not
-	// know about. Tighten (or extend) here.
-	stepCtx := ctx
+	// A pipeline file may set its own timeout, shorter or longer. It starts now
+	// and comes from parent: a context made from ctx would still end at the old
+	// deadline.
 	if plan.Timeout > 0 && plan.Timeout != timeout {
 		var cancel context.CancelFunc
-		stepCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), plan.Timeout)
+		ctx, cancel = context.WithTimeout(parent, plan.Timeout)
 		defer cancel()
-		// Keep honouring shutdown/cancellation of the outer context.
-		go func() {
-			<-ctx.Done()
-			cancel()
-		}()
 		w.Printf("timeout from %s: %s\n", plan.Source, plan.Timeout)
 	}
 	w.Printf("\n")
@@ -586,7 +586,7 @@ func (r *Runner) runJob(ctx context.Context, job store.Job, settings store.Setti
 			continue
 		}
 		w.Printf("\n--- %s ---\n$ %s\n", step.Name, step.Command)
-		res := exec.Run(stepCtx, executor.Step{
+		res := exec.Run(ctx, executor.Step{
 			Name:    step.Name,
 			Command: step.Command,
 			Dir:     ws.Repo,
