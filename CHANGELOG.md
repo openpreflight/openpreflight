@@ -24,6 +24,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A live log is live.** The server held the log back until 4 KB had built up
+  or the job ended, so a quiet step showed nothing while it ran.
 - **A timed-out or cancelled job completes its Check Run.** When the timeout
   came from the settings or the binding, or when the job was cancelled,
   superseded or stopped by a shutdown, the Check Run stayed in progress on

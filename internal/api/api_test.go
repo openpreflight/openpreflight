@@ -3,6 +3,7 @@
 package api
 
 import (
+	"bufio"
 	"cmp"
 	"context"
 	"crypto/rand"
@@ -1218,6 +1219,42 @@ func TestJobLogStreamStopsWhenClientLeaves(t *testing.T) {
 	rec := ts.do(req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("in-flight stream: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// The live log goes through the request logger's ResponseWriter, which has to
+// pass a flush on: a reader sees the first line while the job still runs.
+func TestJobLogStreamSendsLinesWhileTheJobRuns(t *testing.T) {
+	ts := newTestServer(t)
+	job, err := ts.store.EnqueueJob(store.JobInput{
+		GitHubAppID: ts.app.ID, Repo: "acme/api", SHA: "ddd", ShareableLogs: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := logs.Create(ts.cfg.LogDir(), job.ID, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	w.Printf("first line\n")
+
+	srv := httptest.NewServer(ts.handler)
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/api/v1/jobs/"+job.ID+"/logs/stream", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("no response while the job runs: %v", err)
+	}
+	defer res.Body.Close()
+	line, err := bufio.NewReader(res.Body).ReadString('\n')
+	if err != nil || line != "data: first line\n" {
+		t.Fatalf("first line while the job runs = %q, %v", line, err)
 	}
 }
 
