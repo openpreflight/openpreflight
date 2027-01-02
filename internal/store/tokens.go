@@ -20,11 +20,19 @@ const APITokenPrefix = "opf_"
 // still using this?", which does not need a write on every request.
 const tokenSeenEvery = time.Hour
 
+// What an API token may do. Each level includes the one before it.
+const (
+	TokenRead = "read"
+	TokenRun  = "run" // start and re-run jobs
+	TokenFull = "full"
+)
+
 // APIToken is a long-lived credential for a script. The token itself is shown
 // once and stored as a hash.
 type APIToken struct {
 	ID         int64      `json:"id"`
 	Name       string     `json:"name"`
+	Access     string     `json:"access"`
 	ReadOnly   bool       `json:"read_only"`
 	CreatedAt  time.Time  `json:"created_at"`
 	ExpiresAt  *time.Time `json:"expires_at"` // nil: never
@@ -34,9 +42,21 @@ type APIToken struct {
 // Expired reports whether the token has stopped working.
 func (t APIToken) Expired() bool { return t.ExpiresAt != nil && !t.ExpiresAt.After(now()) }
 
+func (t *APIToken) setAccess(readOnly, canRun int) {
+	switch {
+	case readOnly == 0:
+		t.Access = TokenFull
+	case canRun != 0:
+		t.Access = TokenRun
+	default:
+		t.Access = TokenRead
+	}
+	t.ReadOnly = t.Access == TokenRead
+}
+
 // CreateAPIToken makes a token and returns its value, which is not stored. A
 // ttl of 0 never expires.
-func (s *Store) CreateAPIToken(userID int64, name string, readOnly bool, ttl time.Duration) (string, APIToken, error) {
+func (s *Store) CreateAPIToken(userID int64, name, access string, ttl time.Duration) (string, APIToken, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 100 {
 		return "", APIToken{}, errors.New("store: an API token needs a name of 1 to 100 characters")
@@ -44,18 +64,21 @@ func (s *Store) CreateAPIToken(userID int64, name string, readOnly bool, ttl tim
 	if ttl < 0 {
 		return "", APIToken{}, errors.New("store: an API token cannot expire in the past")
 	}
+	if access != TokenRead && access != TokenRun && access != TokenFull {
+		return "", APIToken{}, fmt.Errorf("store: unknown API token access %q", access)
+	}
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return "", APIToken{}, fmt.Errorf("store: api token: %w", err)
 	}
 	value := APITokenPrefix + base64.RawURLEncoding.EncodeToString(raw)
-	t := APIToken{Name: name, ReadOnly: readOnly, CreatedAt: now()}
+	t := APIToken{Name: name, Access: access, ReadOnly: access == TokenRead, CreatedAt: now()}
 	if ttl > 0 {
 		e := t.CreatedAt.Add(ttl)
 		t.ExpiresAt = &e
 	}
-	res, err := s.db.Exec(`INSERT INTO api_tokens (user_id, name, token_hash, read_only, created_at, expires_at)
-		VALUES (?, ?, ?, ?, ?, ?)`, userID, name, hashToken(value), boolInt(readOnly), formatTime(t.CreatedAt), timeArg(t.ExpiresAt))
+	res, err := s.db.Exec(`INSERT INTO api_tokens (user_id, name, token_hash, read_only, can_run, created_at, expires_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`, userID, name, hashToken(value), boolInt(access != TokenFull), boolInt(access == TokenRun), formatTime(t.CreatedAt), timeArg(t.ExpiresAt))
 	if err != nil {
 		return "", APIToken{}, fmt.Errorf("store: create api token: %w", err)
 	}
@@ -72,20 +95,21 @@ func (s *Store) UserByAPIToken(value string) (User, APIToken, error) {
 		u                 User
 		t                 APIToken
 		userCreated, ca   string
-		readOnly          int
+		readOnly, canRun  int
 		expires, lastUsed sql.NullString
 	)
 	err := s.db.QueryRow(`SELECT u.id, u.username, u.created_at,
-			t.id, t.name, t.read_only, t.created_at, t.expires_at, t.last_used_at
+			t.id, t.name, t.read_only, t.can_run, t.created_at, t.expires_at, t.last_used_at
 		FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?`, hashToken(value)).
-		Scan(&u.ID, &u.Username, &userCreated, &t.ID, &t.Name, &readOnly, &ca, &expires, &lastUsed)
+		Scan(&u.ID, &u.Username, &userCreated, &t.ID, &t.Name, &readOnly, &canRun, &ca, &expires, &lastUsed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, APIToken{}, ErrNotFound
 	}
 	if err != nil {
 		return User{}, APIToken{}, fmt.Errorf("store: api token lookup: %w", err)
 	}
-	u.CreatedAt, t.CreatedAt, t.ReadOnly = parseTime(userCreated), parseTime(ca), readOnly != 0
+	u.CreatedAt, t.CreatedAt = parseTime(userCreated), parseTime(ca)
+	t.setAccess(readOnly, canRun)
 	t.ExpiresAt, t.LastUsedAt = parseTimePtr(expires), parseTimePtr(lastUsed)
 	if t.Expired() {
 		return User{}, APIToken{}, ErrNotFound
@@ -102,7 +126,7 @@ func (s *Store) UserByAPIToken(value string) (User, APIToken, error) {
 // ListAPITokens returns every token, newest first. Expired ones stay listed, so
 // a script that stopped has an explanation.
 func (s *Store) ListAPITokens() ([]APIToken, error) {
-	rows, err := s.db.Query(`SELECT id, name, read_only, created_at, expires_at, last_used_at
+	rows, err := s.db.Query(`SELECT id, name, read_only, can_run, created_at, expires_at, last_used_at
 		FROM api_tokens ORDER BY id DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("store: list api tokens: %w", err)
@@ -112,12 +136,13 @@ func (s *Store) ListAPITokens() ([]APIToken, error) {
 	for rows.Next() {
 		var t APIToken
 		var ca string
-		var readOnly int
+		var readOnly, canRun int
 		var expires, lastUsed sql.NullString
-		if err := rows.Scan(&t.ID, &t.Name, &readOnly, &ca, &expires, &lastUsed); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &readOnly, &canRun, &ca, &expires, &lastUsed); err != nil {
 			return nil, fmt.Errorf("store: scan api token: %w", err)
 		}
-		t.CreatedAt, t.ReadOnly = parseTime(ca), readOnly != 0
+		t.CreatedAt = parseTime(ca)
+		t.setAccess(readOnly, canRun)
 		t.ExpiresAt, t.LastUsedAt = parseTimePtr(expires), parseTimePtr(lastUsed)
 		out = append(out, t)
 	}

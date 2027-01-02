@@ -281,6 +281,12 @@ ALTER TABLE settings ADD COLUMN repo_cache_mb INTEGER NOT NULL DEFAULT 2048;
 	{"0018_docker_only", `
 ALTER TABLE settings ADD COLUMN docker_only INTEGER NOT NULL DEFAULT 0;
 `},
+
+	// 0019: a token that can start runs and change nothing else. Such a token
+	// has read_only = 1 too, so a server rolled back to 2.6 lets it only read.
+	{"0019_run_tokens", `
+ALTER TABLE api_tokens ADD COLUMN can_run INTEGER NOT NULL DEFAULT 0;
+`},
 }
 
 func (s *Store) migrate() error {

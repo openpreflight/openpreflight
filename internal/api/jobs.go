@@ -18,6 +18,9 @@ import (
 // as, so there is no way to clone or write a check.
 var errNoInstallation = errors.New("this job has no installation id, so it cannot be re-run")
 
+// errNotBound means the repository has no enabled binding any more.
+var errNotBound = errors.New("the repository has no enabled binding")
+
 // atoiDefault parses a query parameter with a fallback.
 func atoiDefault(v string, def int) int {
 	n, err := strconv.Atoi(v)
@@ -27,12 +30,13 @@ func atoiDefault(v string, def int) int {
 	return n
 }
 
-// parseJobList reads repo, status, limit, and offset from the query string.
+// parseJobList reads repo, status, sha, limit, and offset from the query string.
 func parseJobList(r *http.Request) store.JobList {
 	q := r.URL.Query()
 	return store.JobList{
 		Repo:   strings.TrimSpace(q.Get("repo")),
 		Status: strings.TrimSpace(q.Get("status")),
+		SHA:    strings.TrimSpace(q.Get("sha")),
 		Limit:  atoiDefault(q.Get("limit"), 100),
 		Offset: atoiOffset(q.Get("offset")),
 	}
@@ -143,18 +147,40 @@ func (s *Server) rerunJob(w http.ResponseWriter, r *http.Request, _ store.User) 
 		s.notFound(w, r, err)
 		return
 	}
-	if old.InstallationID == 0 {
-		s.badRequest(w, r, errNoInstallation)
+	job, skipReason, err := s.queueRerun(old)
+	switch {
+	case errors.Is(err, errNoInstallation):
+		s.badRequest(w, r, err)
 		return
+	case errors.Is(err, errNotBound):
+		s.reply(w, r, http.StatusConflict,
+			map[string]string{"error": "no enabled binding for " + old.Repo},
+			"/jobs", old.Repo+" has no enabled binding, so it cannot be re-run.", "err")
+		return
+	case err != nil:
+		s.fail(w, r, err)
+		return
+	}
+	if skipReason != "" {
+		s.reply(w, r, http.StatusAccepted, map[string]any{"job": job, "will_skip": skipReason},
+			"/jobs", "The re-run will be skipped: this is a fork pull request, and the current settings do not run it.", "warn")
+		return
+	}
+	s.reply(w, r, http.StatusAccepted, map[string]any{"job": job},
+		"/jobs", "Re-run queued for "+job.Repo+".", "ok")
+}
+
+// queueRerun queues a new job for old's commit, and says why the runner will
+// skip it if it will.
+func (s *Server) queueRerun(old store.Job) (store.Job, string, error) {
+	if old.InstallationID == 0 {
+		return store.Job{}, "", errNoInstallation
 	}
 	// Re-read the binding: overrides may have changed since the first run, and a
 	// disabled binding must not be runnable from the Jobs page either.
 	binding, err := s.store.EnabledBinding(old.GitHubAppID, old.Repo)
 	if err != nil {
-		s.reply(w, r, http.StatusConflict,
-			map[string]string{"error": "no enabled binding for " + old.Repo},
-			"/jobs", old.Repo+" has no enabled binding, so it cannot be re-run.", "err")
-		return
+		return store.Job{}, "", errNotBound
 	}
 	// A fork's code is no more trusted the second time, so the re-run goes
 	// through the same policy as the webhook, under the settings as they are now.
@@ -162,8 +188,7 @@ func (s *Server) rerunJob(w http.ResponseWriter, r *http.Request, _ store.User) 
 	if old.IsFork {
 		settings, err := s.store.Settings()
 		if err != nil {
-			s.fail(w, r, err)
-			return
+			return store.Job{}, "", err
 		}
 		skipReason = s.forkSkipReason(settings)
 	}
@@ -172,8 +197,7 @@ func (s *Server) rerunJob(w http.ResponseWriter, r *http.Request, _ store.User) 
 	if existing, err := s.store.InFlightJobForSuite(old.GitHubAppID, old.Repo, old.SHA); err == nil {
 		s.runner.CancelJob(existing.ID)
 	} else if !errors.Is(err, store.ErrNotFound) {
-		s.fail(w, r, err)
-		return
+		return store.Job{}, "", err
 	}
 	// Running a manual run again is another manual run: as an ordinary re-run it
 	// would meet the path filter that the first one did not.
@@ -199,17 +223,10 @@ func (s *Server) rerunJob(w http.ResponseWriter, r *http.Request, _ store.User) 
 		SkipReason:     skipReason,
 	})
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return store.Job{}, "", err
 	}
 	s.runner.Notify()
-	if skipReason != "" {
-		s.reply(w, r, http.StatusAccepted, map[string]any{"job": job, "will_skip": skipReason},
-			"/jobs", "The re-run will be skipped: this is a fork pull request, and the current settings do not run it.", "warn")
-		return
-	}
-	s.reply(w, r, http.StatusAccepted, map[string]any{"job": job},
-		"/jobs", "Re-run queued for "+job.Repo+".", "ok")
+	return job, skipReason, nil
 }
 
 func (s *Server) cancelJob(w http.ResponseWriter, r *http.Request, _ store.User) {

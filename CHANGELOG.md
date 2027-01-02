@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **AI agents can start runs and read results.** The server speaks the Model
+  Context Protocol (MCP) at `/mcp`, so an agent in Paperclip, Claude Code or
+  another MCP client can find a commit's run, read its log, see why a push did
+  not start a run, run a branch and re-run a commit. It needs an API token;
+  there are no tools for settings, secrets or tokens.
+- **An API token that can only read and start runs** (`"access": "run"`), for an
+  agent or a script. Before, a token that could start a run could also change
+  the commands that run on the server.
+- `GET /api/v1/jobs` takes `sha`, a commit id or the start of one.
+
+### Upgrade
+
+No action required. Migration `0019_run_tokens` adds a column on first boot.
+Existing tokens keep their access.
+
 ## [2.6.0] - 2027-01-02
 
 ### Added

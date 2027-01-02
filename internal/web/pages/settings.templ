@@ -28,7 +28,7 @@ templ Settings(p web.Page) {
 					@settingsNotifications(p)
 				}
 			case "tokens":
-				@settingsShell("tokens", "API tokens", "For scripts and other servers. Send one as a Bearer token in the Authorization header.") {
+				@settingsShell("tokens", "API tokens", "For scripts, other servers and AI agents. Send one as a Bearer token in the Authorization header.") {
 					@settingsTokens(p)
 				}
 			case "admin":
@@ -232,8 +232,8 @@ templ settingsTokens(p web.Page) {
 					@fieldRow("token_name", "Name", "What will use it, so you know which one to revoke.") {
 						@input.Input(input.Props{ID: "token_name", Name: "name", Type: "text", Required: true, Placeholder: "deploy script", Attributes: templ.Attributes{"maxlength": "100", "autocomplete": "off"}})
 					}
-					@fieldRow("token_access", "Access", "Full access can change what runs on this server. No token can make tokens or change the password.") {
-						@choice("token_access", "access", "read", [][2]string{{"read", "Read only"}, {"full", "Full access"}})
+					@fieldRow("token_access", "Access", "Read and run is for an agent or a script that starts runs. Full access can change what runs on this server.") {
+						@choice("token_access", "access", "read", [][2]string{{"read", "Read only"}, {"run", "Read and run"}, {"full", "Full access"}})
 					}
 					@fieldRow("token_expiry", "Expires", "") {
 						@choice("token_expiry", "expires_in_days", "90", [][2]string{{"30", "In 30 days"}, {"90", "In 90 days"}, {"365", "In a year"}, {"0", "Never"}})
@@ -243,6 +243,13 @@ templ settingsTokens(p web.Page) {
 			</div>
 		}
 	</form>
+	if u := str(m, "MCPURL"); u != "" {
+		@layouts.ListCard() {
+			@fieldRow("mcp_url", "MCP address", "For an AI agent. Give it this address and a token. With a read-only token it cannot start runs.") {
+				@input.Input(input.Props{ID: "mcp_url", Type: "text", Class: "font-mono", ReadOnly: true, Value: u})
+			}
+		}
+	}
 }
 
 templ settingsAdmin(p web.Page) {

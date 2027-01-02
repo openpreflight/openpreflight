@@ -3,6 +3,7 @@
 package api
 
 import (
+	"cmp"
 	"errors"
 	"net/http"
 	"time"
@@ -37,21 +38,19 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request, user store.
 		return
 	}
 	// Full access has to be asked for by name.
-	readOnly := true
-	switch in.Str("access") {
-	case "", "read":
-	case "full":
-		readOnly = false
+	access := cmp.Or(in.Str("access"), store.TokenRead)
+	switch access {
+	case store.TokenRead, store.TokenRun, store.TokenFull:
 	default:
-		s.badRequest(w, r, errors.New(`access must be "read" or "full"`))
+		s.badRequest(w, r, errors.New(`access must be "read", "run" or "full"`))
 		return
 	}
-	value, token, err := s.store.CreateAPIToken(user.ID, in.Str("name"), readOnly, time.Duration(days)*24*time.Hour)
+	value, token, err := s.store.CreateAPIToken(user.ID, in.Str("name"), access, time.Duration(days)*24*time.Hour)
 	if err != nil {
 		s.badRequest(w, r, err)
 		return
 	}
-	s.log.Info("api token created", "token_id", token.ID, "name", token.Name, "read_only", token.ReadOnly)
+	s.log.Info("api token created", "token_id", token.ID, "name", token.Name, "access", token.Access)
 	w.Header().Set("Cache-Control", "no-store")
 	if wantsJSON(r) {
 		writeJSON(w, http.StatusCreated, map[string]any{"token": value, "details": token})
@@ -87,6 +86,7 @@ func (s *Server) renderTokens(w http.ResponseWriter, r *http.Request, user store
 		"Section": "tokens",
 		"Tokens":  tokens,
 		"Created": created,
+		"MCPURL":  s.publicURL("/mcp"),
 	})
 	p.Crumbs = []web.Crumb{{Label: "Settings", Href: "/settings"}, {Label: "API tokens"}}
 	s.render(w, "settings", p)
