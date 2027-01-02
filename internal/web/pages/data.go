@@ -559,10 +559,13 @@ func deliveryTone(outcome string) layouts.Tone {
 }
 
 func tokenAccess(t store.APIToken) string {
-	if t.ReadOnly {
-		return "Read only"
+	switch t.Access {
+	case store.TokenFull:
+		return "Full access"
+	case store.TokenRun:
+		return "Read and run"
 	}
-	return "Full access"
+	return "Read only"
 }
 
 func tokenExpiry(t store.APIToken) string {

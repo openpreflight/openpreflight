@@ -94,6 +94,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /health", s.health)
 	mux.HandleFunc("POST /webhook/{slug}", s.handleWebhook)
 	mux.HandleFunc("GET /runs/{id}", s.pageRun)
+	mux.Handle("/mcp", s.mcpHandler())
 	mux.Handle("GET /assets/css/output.css", web.CSSHandler())
 	mux.Handle("GET /assets/brand/logo.svg", web.LogoHandler())
 	mux.Handle("GET /assets/js/app.js", web.AppJSHandler())
@@ -175,7 +176,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/bindings/bulk", s.guard(s.bulkBindings))
 	mux.HandleFunc("POST /api/v1/bindings/{id}/toggle", s.guard(s.toggleBinding))
 	mux.HandleFunc("POST /api/v1/bindings/{id}/resolve", s.guard(s.resolveBindingAPI))
-	mux.HandleFunc("POST /api/v1/bindings/{id}/run", s.guard(s.runBinding))
+	mux.HandleFunc("POST /api/v1/bindings/{id}/run", s.guardRun(s.runBinding))
 	mux.HandleFunc("DELETE /api/v1/bindings/{id}/cache", s.guard(s.clearCache))
 	mux.HandleFunc("POST /api/v1/bindings/{id}/cache/delete", s.guard(s.clearCache))
 	mux.HandleFunc("GET /api/v1/bindings/{id}/secrets", s.guard(s.listSecrets))
@@ -190,7 +191,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/jobs/{id}", s.guard(s.getJob))
 	mux.HandleFunc("GET /api/v1/jobs/{id}/logs", s.getJobLogs)
 	mux.HandleFunc("GET /api/v1/jobs/{id}/logs/stream", s.streamJobLogs)
-	mux.HandleFunc("POST /api/v1/jobs/{id}/rerun", s.guard(s.rerunJob))
+	mux.HandleFunc("POST /api/v1/jobs/{id}/rerun", s.guardRun(s.rerunJob))
 	mux.HandleFunc("POST /api/v1/jobs/{id}/cancel", s.guard(s.cancelJob))
 
 	return s.withRecovery(s.withLogging(mux))
@@ -307,13 +308,14 @@ const (
 	viaBearer               // a session token in the Authorization header
 	viaToken                // an API token with full access
 	viaReadToken            // an API token that may only read
+	viaRunToken             // an API token that may read, and start runs
 )
 
 // guardSession is guard without API tokens. A token must not be able to make
 // another one, or to change the password: then revoking it would end nothing.
 func (s *Server) guardSession(next func(http.ResponseWriter, *http.Request, store.User)) http.HandlerFunc {
 	return s.guard(func(w http.ResponseWriter, r *http.Request, user store.User) {
-		if _, how, _ := s.authenticate(r); how == viaToken || how == viaReadToken {
+		if _, how, _ := s.authenticate(r); how != viaCookie && how != viaBearer {
 			s.forbidToken(w, r, "an API token cannot do this; sign in instead")
 			return
 		}
@@ -331,6 +333,16 @@ func (s *Server) forbidToken(w http.ResponseWriter, r *http.Request, why string)
 
 // guard requires authentication, and CSRF for cookie-authenticated writes.
 func (s *Server) guard(next func(http.ResponseWriter, *http.Request, store.User)) http.HandlerFunc {
+	return s.guardWrite(false, next)
+}
+
+// guardRun is guard for the writes that only start a run, which a token with
+// run access may make.
+func (s *Server) guardRun(next func(http.ResponseWriter, *http.Request, store.User)) http.HandlerFunc {
+	return s.guardWrite(true, next)
+}
+
+func (s *Server) guardWrite(startsRun bool, next func(http.ResponseWriter, *http.Request, store.User)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		hasUsers, err := s.store.HasUsers()
 		if err != nil {
@@ -368,6 +380,10 @@ func (s *Server) guard(next func(http.ResponseWriter, *http.Request, store.User)
 			s.forbidToken(w, r, "this API token can only read")
 			return
 		}
+		if how == viaRunToken && isUnsafe(r.Method) && !startsRun {
+			s.forbidToken(w, r, "this API token can only read and start runs")
+			return
+		}
 		next(w, r, user)
 	}
 }
@@ -394,10 +410,13 @@ func (s *Server) authenticate(r *http.Request) (store.User, via, bool) {
 			return u, viaBearer, true
 		}
 		if u, t, err := s.store.UserByAPIToken(token); err == nil {
-			if t.ReadOnly {
-				return u, viaReadToken, true
+			switch t.Access {
+			case store.TokenFull:
+				return u, viaToken, true
+			case store.TokenRun:
+				return u, viaRunToken, true
 			}
-			return u, viaToken, true
+			return u, viaReadToken, true
 		}
 	}
 	return store.User{}, viaCookie, false

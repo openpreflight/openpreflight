@@ -52,19 +52,33 @@ func (s *Server) runBinding(w http.ResponseWriter, r *http.Request, _ store.User
 		return
 	}
 
-	// One live run per commit (ADR 005). The result asked for is already on its
-	// way, so point at it: a double click must not cancel the first click's run.
-	if existing, err := s.store.InFlightJobForSuite(binding.GitHubAppID, binding.Repo, branch.SHA); err == nil {
-		s.reply(w, r, http.StatusAccepted, map[string]any{"status": "already queued", "job": existing},
-			"/runs/"+existing.ID, "This commit already has a run.", "ok")
-		return
-	} else if !errors.Is(err, store.ErrNotFound) {
+	job, already, err := s.queueHead(binding, branch, installID)
+	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
+	if already {
+		s.reply(w, r, http.StatusAccepted, map[string]any{"status": "already queued", "job": job},
+			"/runs/"+job.ID, "This commit already has a run.", "ok")
+		return
+	}
+	s.reply(w, r, http.StatusAccepted, map[string]any{"status": "queued", "job": job},
+		"/runs/"+job.ID, "Run queued for "+branch.Name+".", "ok")
+}
+
+// queueHead queues a run for the head of a branch. already means that the
+// commit had one in flight, which is the job returned.
+func (s *Server) queueHead(binding store.RepoBinding, branch githubapp.Branch, installID int64) (job store.Job, already bool, err error) {
+	// One live run per commit (ADR 005). The result asked for is already on its
+	// way, so point at it: a double click must not cancel the first click's run.
+	if existing, err := s.store.InFlightJobForSuite(binding.GitHubAppID, binding.Repo, branch.SHA); err == nil {
+		return existing, true, nil
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return store.Job{}, false, err
+	}
 	s.cancelSuperseded(binding.Repo, branch.Name, branch.SHA, false, 0)
 
-	job, err := s.store.EnqueueJob(store.JobInput{
+	job, err = s.store.EnqueueJob(store.JobInput{
 		BindingID:      binding.ID,
 		GitHubAppID:    binding.GitHubAppID,
 		Repo:           binding.Repo,
@@ -76,13 +90,11 @@ func (s *Server) runBinding(w http.ResponseWriter, r *http.Request, _ store.User
 		ShareableLogs:  binding.ShareableLogs,
 	})
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return store.Job{}, false, err
 	}
 	s.runner.Notify()
 	s.log.Info("job queued", "job", job.ID, "repo", job.Repo, "sha", job.SHA, "event", job.Event)
-	s.reply(w, r, http.StatusAccepted, map[string]any{"status": "queued", "job": job},
-		"/runs/"+job.ID, "Run queued for "+branch.Name+".", "ok")
+	return job, false, nil
 }
 
 // branchHead finds the newest commit of a branch, or of the default branch when

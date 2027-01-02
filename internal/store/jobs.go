@@ -134,11 +134,13 @@ func (s *Store) Job(id string) (Job, error) {
 	return j, nil
 }
 
-// JobList filters ListJobs. Empty Repo or Status means all. Unknown Status is
+// JobList filters ListJobs. Empty Repo, Status or SHA means all. SHA may be the
+// start of a commit id. Unknown Status is
 // an error. Limit defaults to 100 and is capped at 500. Offset below 0 is 0.
 type JobList struct {
 	Repo   string
 	Status string
+	SHA    string
 	Limit  int
 	Offset int
 }
@@ -157,17 +159,18 @@ func (f JobList) clamp() (JobList, error) {
 }
 
 // ListJobs returns the most recent jobs first, optionally filtered by repo
-// (exact owner/name) and status.
+// (owner/name), status and commit.
 func (s *Store) ListJobs(f JobList) ([]Job, error) {
 	f, err := f.clamp()
 	if err != nil {
 		return nil, err
 	}
 	rows, err := s.db.Query(`SELECT `+jobCols+` FROM jobs
-		WHERE (? = '' OR repo = ?) AND (? = '' OR status = ?)
+		WHERE (? = '' OR repo = ? COLLATE NOCASE) AND (? = '' OR status = ?)
+			AND substr(sha, 1, length(?)) = lower(?)
 		ORDER BY created_at DESC, id
 		LIMIT ? OFFSET ?`,
-		f.Repo, f.Repo, f.Status, f.Status, f.Limit, f.Offset)
+		f.Repo, f.Repo, f.Status, f.Status, f.SHA, f.SHA, f.Limit, f.Offset)
 	if err != nil {
 		return nil, fmt.Errorf("store: list jobs: %w", err)
 	}
